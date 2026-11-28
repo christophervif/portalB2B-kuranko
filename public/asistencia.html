@@ -241,6 +241,19 @@ tr:hover td{background:var(--hover)}
         <button class="btn btn-sec" onclick="limpiarSede()">Limpiar</button>
       </div>
     </div>
+    <div class="card">
+      <h3>Computadoras autorizadas para marcar</h3>
+      <div class="desc">Si activas esta opción, <b>solo se podrá marcar desde estas computadoras</b>. Desde un celular u otro equipo saldrá: <i>"Error de validación, prueba en otro dispositivo."</i>. Para autorizar la PC de la tienda, abre el portal <b>en esa computadora</b> (con el navegador que usan para marcar) y pulsa el botón.</div>
+      <div class="fila" style="margin-top:10px;align-items:center">
+        <label style="display:inline-flex;gap:8px;align-items:center;font-size:13px;font-weight:600"><input type="checkbox" id="eqm-solo" onchange="modoSoloEquipos(this.checked)"> Solo permitir marcar desde computadoras autorizadas</label>
+      </div>
+      <div class="fila" style="margin-top:10px;align-items:center">
+        <button class="btn" onclick="autorizarEsteEquipo()">🖥️ Autorizar esta computadora</button>
+        <span class="sub" id="eqm-este"></span>
+      </div>
+      <div class="tabla-wrap" style="margin-top:10px"><table><thead><tr><th>Computadora</th><th>Autorizada desde</th><th>Por</th><th></th></tr></thead><tbody id="eqm-lista"></tbody></table></div>
+      <div class="sub" style="margin-top:6px">Si borran los datos del navegador o usan otro navegador en esa PC, habrá que volver a autorizarla.</div>
+    </div>
     <div class="card"><div class="tabla-wrap"><table><thead><tr><th>Sede</th><th>Ubicación</th><th class="num">Radio</th><th>IPs</th><th>Estado</th><th></th></tr></thead><tbody id="sed-lista"></tbody></table></div></div>
   </div>
 
@@ -385,7 +398,7 @@ function nombreEquipo(){
 
 async function cargarMiEstado(){
   try{
-    ESTADO=await api('/api/asistencia/mi-estado');
+    ESTADO=await api('/api/asistencia/mi-estado?equipo='+encodeURIComponent(idEquipo()));
     OFFSET=ESTADO.servidor_ts-Date.now();
     pintarMiEstado();
     if(ESTADO.puede_controlar){
@@ -416,7 +429,9 @@ function pintarMiEstado(){
   else if(e.siguiente==='entrada'){b.disabled=false;b.textContent='▶ Iniciar jornada';}
   else if(e.siguiente==='salida'){b.disabled=false;b.textContent='■ Terminar jornada';b.classList.add('salida');}
   else{b.disabled=true;b.textContent='✓ Jornada de hoy completa';}
-  $('mi-red').innerHTML=!e.controlar?'':e.ip_local
+  $('mi-red').innerHTML=!e.controlar?'':e.solo_equipos
+    ?(e.equipo_autorizado?'🖥️ Esta es una computadora autorizada para marcar.':'')
+    :e.ip_local
     ?'🟢 Conectado al internet de <b>'+esc(e.sede_ip)+'</b>. No se necesita ubicación.'
     :(e.hay_sedes?'📍 Al marcar se pedirá tu ubicación una sola vez (no se rastrea después).':'');
 }
@@ -441,7 +456,7 @@ $('btn-marcar').onclick=async()=>{
   try{
     const body={equipo:idEquipo(),equipo_nombre:nombreEquipo()};
     // Si ya está en la red del local no hace falta GPS (cero batería, cero permisos)
-    if(!ESTADO.ip_local&&ESTADO.hay_sedes){
+    if(!ESTADO.solo_equipos&&!ESTADO.ip_local&&ESTADO.hay_sedes){
       b.textContent='Obteniendo ubicación…';
       const u=await pedirUbicacion();
       if(u.gps)body.gps=u.gps;else body.gps_error=u.error;
@@ -459,7 +474,10 @@ $('btn-marcar').onclick=async()=>{
         '<button class="btn btn-sm" style="margin-top:6px" onclick="enviarNota('+r.id+')">Enviar explicación</button></div>';
     }
     await cargarMiEstado();
-  }catch(e){toast(e.message,true);b.disabled=false;b.textContent=txt;}
+  }catch(e){
+    $('mi-resultado').innerHTML='<div class="aviso bad">✕ '+esc(e.message)+'</div>';
+    b.disabled=false;b.textContent=txt;
+  }
 };
 async function enviarNota(id){
   try{await api('/api/asistencia/nota',{id,nota:$('mi-nota').value});toast('Explicación enviada');$('mi-resultado').innerHTML='';}
@@ -767,7 +785,31 @@ async function quitarEquipo(i,equipo){
 
 // ═════════ SEDES ═════════
 let SEDES=[];
+// ── Computadoras autorizadas ──
+let EQM=[];
+function pintarEquiposMarcado(d){
+  EQM=d.equipos;$('eqm-solo').checked=!!d.solo_equipos;
+  const yo=idEquipo(),soyYo=EQM.some(x=>x.id===yo);
+  $('eqm-este').innerHTML=soyYo?'<span class="chip ok">esta computadora ya está autorizada</span>':'Esta computadora todavía no está autorizada';
+  $('eqm-lista').innerHTML=EQM.map(x=>'<tr><td><b>'+esc(x.etiqueta)+'</b>'+(x.id===yo?' <span class="chip neu">esta</span>':'')+'</td><td>'+esc(x.desde||'')+'</td><td>'+esc(x.por||'')+'</td><td><button class="btn btn-bad btn-sm" onclick="quitarEquipoMarcado(\''+esc(x.id)+'\')">Quitar</button></td></tr>').join('')||'<tr><td colspan="4" class="vacio">Ninguna todavía</td></tr>';
+}
+async function cargarEquiposMarcado(){try{pintarEquiposMarcado(await api('/api/asistencia/admin/equipos-marcado'));}catch(e){toast(e.message,true);}}
+async function autorizarEsteEquipo(){
+  const etq=prompt('Nombre para esta computadora (p. ej. "PC caja tienda"):','PC tienda');
+  if(etq===null)return;
+  try{pintarEquiposMarcado(await api('/api/asistencia/admin/equipos-marcado',{accion:'autorizar',equipo:idEquipo(),etiqueta:etq}));toast('Computadora autorizada');}catch(e){toast(e.message,true);}
+}
+async function quitarEquipoMarcado(id){
+  if(!confirm('¿Quitar esta computadora? Ya no se podrá marcar desde ella.'))return;
+  try{pintarEquiposMarcado(await api('/api/asistencia/admin/equipos-marcado',{accion:'quitar',equipo:id}));}catch(e){toast(e.message,true);}
+}
+async function modoSoloEquipos(activo){
+  try{pintarEquiposMarcado(await api('/api/asistencia/admin/equipos-marcado',{accion:'modo',activo}));toast(activo?'Ahora solo se puede marcar desde las computadoras autorizadas':'Se puede marcar desde cualquier dispositivo (con validación por internet/GPS)');}
+  catch(e){toast(e.message,true);$('eqm-solo').checked=!activo;}
+}
+
 async function cargarSedes(){
+  cargarEquiposMarcado();
   try{
     const d=await api('/api/asistencia/admin/sedes');SEDES=d.sedes;$('sed-miip').textContent=d.mi_ip||'—';
     $('sed-lista').innerHTML=SEDES.map((s,i)=>'<tr><td><b>'+esc(s.nombre)+'</b></td><td>'+(s.lat!=null?'<a href="https://www.google.com/maps?q='+s.lat+','+s.lng+'" target="_blank" rel="noopener" class="mono">'+s.lat.toFixed(5)+', '+s.lng.toFixed(5)+'</a>':'<span class="sub">sin GPS</span>')+'</td><td class="num">'+s.radio_m+' m</td><td class="mono">'+(s.ips.map(esc).join(', ')||'<span class="sub">—</span>')+'</td><td>'+(s.activo?'<span class="chip ok">activa</span>':'<span class="chip neu">inactiva</span>')+'</td><td style="white-space:nowrap"><button class="btn btn-sec btn-sm" onclick="editarSede('+i+')">Editar</button> <button class="btn btn-bad btn-sm" onclick="eliminarSede('+s.id+')">✕</button></td></tr>').join('')||'<tr><td colspan="6" class="vacio">Aún no hay sedes</td></tr>';

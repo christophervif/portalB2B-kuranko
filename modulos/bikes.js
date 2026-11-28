@@ -2038,20 +2038,8 @@ module.exports = function registrarBikes({ app, authAdmin, requiereModulo, porta
     } catch (e) { res.status(500).send('No se pudo cargar'); }
   });
 
-  // ── Ícono del sitio desde el propio dominio (lo pide Google para mostrarlo junto al resultado) ──
-  const ICONOS = {};
-  app.get(['/favicon.ico', '/icono-48.png', '/icono-180.png', '/icono-192.png'], async (req, res, next) => {
-    if (!/^bikes\./i.test(req.hostname || '') && req.path === '/favicon.ico') return next();
-    try {
-      const t = req.path === '/favicon.ico' ? 48 : +req.path.match(/\d+/)[0];
-      if (!ICONOS[t]) {
-        const r = await fetch('https://kuranko.pe/wp-content/uploads/2024/03/cropped-Aplicativo-192x192.jpg'); if (!r.ok) throw new Error('sin ícono');
-        const buf = Buffer.from(await r.arrayBuffer());
-        ICONOS[t] = sharp ? { b: await sharp(buf).resize(t, t).png().toBuffer(), ty: 'image/png' } : { b: buf, ty: 'image/jpeg' };
-      }
-      res.type(ICONOS[t].ty).set('Cache-Control', 'public, max-age=604800').send(ICONOS[t].b);
-    } catch (e) { res.redirect('https://kuranko.pe/wp-content/uploads/2024/03/cropped-Aplicativo-192x192.jpg'); }
-  });
+  // ── Ícono del sitio: /favicon.ico, /icono-48.png, /icono-180.png y /icono-192.png son archivos de public/
+  //    (los mismos del portal) y los sirve express.static en ambos dominios. Google los toma del propio dominio.
 
   // ── Buscadores ──
   // Bloque de texto para buscadores que no ejecutan JavaScript (Bing, redes sociales…). Con JS la tienda lo oculta (clase .js en <html>).

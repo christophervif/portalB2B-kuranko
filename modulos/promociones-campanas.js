@@ -37,6 +37,11 @@
 //
 //  Permisos
 //   · Maestro: todo (crear, aplicar, terminar campañas; reglas; descuentos a tiendas; bajar precios).
+//   · Supervisores (módulo 'inventario') también CREAN campañas, pero quedan "por_aprobar": no tocan
+//     precios hasta que el maestro las aprueba (o las rechaza). No pueden usar "a costo", confirmar el
+//     tope de seguridad ni cambiar el desc. a tiendas.
+//   · Reutilizar una campaña anterior: la propuesta recibe base_campana y marca sus SKUs (en_base), con
+//     el % que tenían; los que ya no pueden entrar salen en "descartados" con el motivo.
 //   · Usuarios con el módulo 'inventario' (la pestaña Promociones): ven las campañas, quitan SKUs y
 //     SUBEN precios de oferta (nada que baje el margen). Costos y piso solo si además tienen 'rentabilidad'.
 //  Escritura en el ERP: cuenta ERP_ESCRITURA_URL con
@@ -221,7 +226,7 @@ module.exports = function registrarCampanas({ app, authAdmin, mInv, prodPool, po
     await portalPool.query(`CREATE TABLE IF NOT EXISTS promo_campanas (
       id INT AUTO_INCREMENT PRIMARY KEY, nombre VARCHAR(120), marca VARCHAR(60) NOT NULL,
       inicio DATETIME NOT NULL, fin DATETIME NOT NULL,
-      estado VARCHAR(15) NOT NULL DEFAULT 'programada',   -- programada|activa|terminada|cancelada
+      estado VARCHAR(15) NOT NULL DEFAULT 'programada',   -- por_aprobar|programada|activa|terminada|cancelada|rechazada
       desc_tienda DECIMAL(5,2) DEFAULT 0, redondeo INT DEFAULT 5, origen VARCHAR(10),
       creado_por VARCHAR(80), creado_en DATETIME DEFAULT CURRENT_TIMESTAMP,
       aplicada_en DATETIME NULL, terminada_en DATETIME NULL, nota VARCHAR(400),
@@ -237,6 +242,8 @@ module.exports = function registrarCampanas({ app, authAdmin, mInv, prodPool, po
       nota VARCHAR(300), aplicado_en DATETIME NULL, restaurado_en DATETIME NULL,
       INDEX (campana_id), INDEX (vid, estado))`);
     // Columnas agregadas después de la 1.ª versión (si la tabla ya existía)
+    for (const c of ['aprobada_por VARCHAR(80)', 'aprobada_en DATETIME NULL', 'rechazo VARCHAR(400)'])
+      await portalPool.query(`ALTER TABLE promo_campanas ADD COLUMN ${c}`).catch(() => {});
     for (const c of ['costo_max DECIMAL(12,2)', 'tramo VARCHAR(80)', 'lote_ref INT NULL', 'extremo_ok TINYINT DEFAULT 0',
       'cambios_lote INT DEFAULT 0', 'alerta_costo VARCHAR(400)', 'precio_manual DECIMAL(12,2) NULL'])
       await portalPool.query(`ALTER TABLE promo_items ADD COLUMN ${c}`).catch(() => {});
@@ -419,8 +426,16 @@ Productos: ${JSON.stringify(lote)}`;
   // Arma la propuesta (lo usa la vista previa y también el guardado, que recalcula todo)
   //  Orden: % manual del SKU  >  % general (reemplaza el % de los tramos)  >  tramo por antigüedad (+ revisión IA)
   //  La regla "se vende bien" siempre se aplica salvo % manual.
-  async function armarPropuesta(b) {
+  // SKUs ocupados por otra campaña viva (por aprobar, programada o activa). excluirId: no contar esa campaña.
+  async function ocupados(excluirId) {
+    const [r] = await portalPool.query(`SELECT i.vid, c.id, c.nombre FROM promo_items i JOIN promo_campanas c ON c.id = i.campana_id
+      WHERE c.estado IN ('por_aprobar','programada','activa') AND i.estado IN ('pendiente','activo') AND c.id <> ?`, [Number(excluirId) || 0]);
+    const oc = {}; r.forEach(o => oc[o.vid] = o); return oc;
+  }
+  //  opc.maestro = false (supervisor): sin "a costo", sin confirmar tope, desc. a tiendas el de Reglas.
+  async function armarPropuesta(b, opc = { maestro: true }) {
     const marca = marcaDe(b.marca); if (!marca) throw new Error('Elige una marca');
+    if (!opc.maestro) { b = { ...b, a_costo: [], extremo_ok: [], desc_tienda: '' }; }
     const [dtMap, R] = await Promise.all([descTiendas(), reglas()]);
     const descTienda = b.desc_tienda != null && b.desc_tienda !== '' ? Number(b.desc_tienda) : (dtMap[marca] || 0);
     const f = b.filtros || {};
@@ -483,13 +498,37 @@ Productos: ${JSON.stringify(lote)}`;
       }
       delete x.tramo_info; delete x.ventas_mes;
     });
-    // SKUs que ya están en otra campaña activa o programada
-    const [ocup] = await portalPool.query(`SELECT i.vid, c.id, c.nombre FROM promo_items i JOIN promo_campanas c ON c.id = i.campana_id
-      WHERE c.estado IN ('programada','activa') AND i.estado IN ('pendiente','activo')`);
-    const oc = {}; ocup.forEach(o => oc[o.vid] = o);
+    // SKUs que ya están en otra campaña (por aprobar, programada o activa)
+    const oc = await ocupados(b.excluir_campana);
     items.forEach(x => { if (oc[x.vid]) { x.en_campana = oc[x.vid].id; x.entra = false; x.motivo_txt = `Ya está en la campaña #${oc[x.vid].id}`; } });
+    // Campaña anterior como base: marca sus SKUs y lista los que ya no pueden entrar (y por qué)
+    let base = null, descartados = [];
+    if (b.base_campana) {
+      const [[bc]] = await portalPool.query(`SELECT id, nombre, marca, estado FROM promo_campanas WHERE id=?`, [Number(b.base_campana)]);
+      if (bc) {
+        const [bi] = await portalPool.query(`SELECT vid, sku, nombre, lista, precio, desc_pct, precio_manual, a_costo FROM promo_items
+          WHERE campana_id=? AND estado <> 'omitido'`, [bc.id]);
+        const porVid = new Map(bi.map(i => [Number(i.vid), i]));
+        items.forEach(x => {
+          const p = porVid.get(Number(x.vid)); if (!p) return;
+          x.en_base = true;
+          x.base_desc = Number(p.lista) > 0 ? Math.round((1 - Number(p.precio) / Number(p.lista)) * 1000) / 10 : Number(p.desc_pct);
+          x.base_manual = p.precio_manual != null; x.base_a_costo = !!Number(p.a_costo);
+          if (!x.entra) descartados.push({ sku: x.sku, nombre: x.nombre, motivo: x.motivo_txt || x.razon || 'Sin descuento posible' });
+        });
+        const hay = new Set(items.map(x => Number(x.vid)));
+        bi.filter(i => !hay.has(Number(i.vid))).forEach(i => descartados.push({ sku: i.sku, nombre: i.nombre, motivo: 'Sin stock disponible (o ya no está activo)' }));
+        base = { id: bc.id, nombre: bc.nombre, marca: bc.marca, estado: bc.estado, skus: bi.length, siguen: items.filter(x => x.en_base && x.entra).length };
+      }
+    }
+    // Supervisores sin 'rentabilidad': sin costos (el piso sí, para saber hasta dónde se puede bajar)
+    if (opc.sinCostos) items.forEach(x => {
+      x.piso_ref = x.piso; delete x.costo_base; delete x.costo_max;
+      if (x.alerta_costo) x.alerta_costo = 'Costo atípico en un lote: se usó el costo normal.';
+      if (x.motivo_txt && /Costo dudoso/.test(x.motivo_txt)) x.motivo_txt = '⚠ Costo dudoso: revisar en el sistema';
+    });
     items.sort((a, b2) => (b2.entra - a.entra) || b2.capital - a.capital);
-    return { marca, desc_tienda: descTienda, redondeo: PASO, tope_seguridad: TOPE_SEGURIDAD, origen, aviso_ia: avisoIA, reglas: R, items };
+    return { marca, desc_tienda: descTienda, redondeo: PASO, tope_seguridad: TOPE_SEGURIDAD, origen, aviso_ia: avisoIA, reglas: R, items, base, descartados };
   }
 
   // ── Escritura en el ERP (compare-and-set: solo cambia si la oferta sigue como esperamos) ──
@@ -655,6 +694,10 @@ Productos: ${JSON.stringify(lote)}`;
     if (!listo || revisando || !erpWritePool) return;
     revisando = true;
     try {
+      // Por aprobar que vencieron sin respuesta: se cierran como rechazadas (nunca tocaron precios)
+      await portalPool.query(`UPDATE promo_items i JOIN promo_campanas c ON c.id=i.campana_id SET i.estado='omitido', i.nota='Venció sin aprobarse'
+        WHERE c.estado='por_aprobar' AND c.fin <= NOW() AND i.estado='pendiente'`);
+      await portalPool.query(`UPDATE promo_campanas SET estado='rechazada', terminada_en=NOW(), rechazo='Venció sin aprobarse' WHERE estado='por_aprobar' AND fin <= NOW()`);
       const [cs] = await portalPool.query(`SELECT * FROM promo_campanas WHERE estado IN ('programada','activa')`);
       const ahora = Date.now();
       for (const c of cs) {
@@ -785,7 +828,7 @@ Productos: ${JSON.stringify(lote)}`;
         FROM products p WHERE p.deleted_at IS NULL ORDER BY marca`);
       res.json({ marcas: m.map(x => x.marca).filter(Boolean), desc_tiendas: await descTiendas(), reglas: await reglas(), reglas_def: REGLAS_DEF, redondeo: PASO,
         escritura: !!erpWritePool, ia: !!(ia && process.env.GEMINI_API_KEY), nunca: NUNCA,
-        rol: esMaestro(req) ? 'maestro' : 'editor', ve_costos: veCostos(req) });
+        rol: esMaestro(req) ? 'maestro' : 'editor', ve_costos: veCostos(req), usuario: (req.admin && req.admin.usuario) || '' });
     } catch (e) { err(res, e); }
   });
 
@@ -813,8 +856,9 @@ Productos: ${JSON.stringify(lote)}`;
     catch (e) { err(res, e); }
   });
 
-  app.post('/api/promo-propuesta', ...mw, async (req, res) => {
-    try { res.json(await armarPropuesta(req.body || {})); } catch (e) { err(res, e); }
+  const opcDe = req => ({ maestro: esMaestro(req), sinCostos: !veCostos(req) });
+  app.post('/api/promo-propuesta', ...ver, async (req, res) => {
+    try { res.json(await armarPropuesta(req.body || {}, opcDe(req))); } catch (e) { err(res, e); }
   });
 
   // Excel simple: SKU · NOMBRE · PRECIO PVP · PRECIO PVP OFERTA (+ hoja de detalle)
@@ -848,9 +892,9 @@ Productos: ${JSON.stringify(lote)}`;
   }
 
   // Excel de la propuesta (antes de guardar): recalcula en el servidor con las mismas elecciones
-  app.post('/api/promo-propuesta-excel', ...mw, async (req, res) => {
+  app.post('/api/promo-propuesta-excel', ...ver, async (req, res) => {
     try {
-      const b = req.body || {}, p = await armarPropuesta(b);
+      const b = req.body || {}, p = await armarPropuesta(b, opcDe(req));
       const quitar = new Set((b.excluir || []).map(Number));
       const filas = p.items.filter(x => x.entra && !quitar.has(x.vid));
       await excelPrecios(res, 'Propuesta de oferta', p.marca, filas, [['Descuento a tiendas', p.desc_tienda + '%'], ['Redondeo', 'S/ ' + p.redondeo]]);
@@ -858,20 +902,22 @@ Productos: ${JSON.stringify(lote)}`;
   });
 
   // Crear campaña (recalcula todo en el servidor; no confía en los precios del navegador)
-  app.post('/api/promo-campanas', ...mw, async (req, res) => {
+  app.post('/api/promo-campanas', ...ver, async (req, res) => {
     try {
-      const b = req.body || {};
+      const b = req.body || {}, M = esMaestro(req);
       const ini = fechaLima(b.inicio, false), fin = fechaLima(b.fin, true);
       if (!ini || !fin) return res.status(400).json({ error: 'Fechas de inicio y fin requeridas (AAAA-MM-DD)' });
       if (fin <= ini || fin.getTime() <= Date.now()) return res.status(400).json({ error: 'La fecha de fin debe ser posterior al inicio y a hoy' });
-      const p = await armarPropuesta({ ...b, usar_ia: false });   // los % ya vienen elegidos (de la IA o a mano) en desc_manual
+      const p = await armarPropuesta({ ...b, usar_ia: false }, { maestro: M });   // los % ya vienen elegidos (de la IA o a mano) en desc_manual
       const quitar = new Set((b.excluir || []).map(Number));
       const filas = p.items.filter(x => x.entra && !quitar.has(x.vid));
       if (!filas.length) return res.status(400).json({ error: 'No hay SKUs para la campaña' });
       const razones = b.razones || {};
-      const [r] = await portalPool.query(`INSERT INTO promo_campanas (nombre, marca, inicio, fin, desc_tienda, redondeo, origen, creado_por, nota)
-        VALUES (?,?,?,?,?,?,?,?,?)`, [String(b.nombre || `Oferta ${p.marca}`).slice(0, 120), p.marca, ini, fin, p.desc_tienda, PASO,
-        String(b.origen || p.origen).slice(0, 10), (req.admin && req.admin.usuario) || '', String(b.nota || '').slice(0, 400) || null]);
+      // Supervisor: queda POR APROBAR (no toca precios hasta que el maestro la apruebe)
+      const [r] = await portalPool.query(`INSERT INTO promo_campanas (nombre, marca, inicio, fin, desc_tienda, redondeo, origen, creado_por, nota, estado)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`, [String(b.nombre || `Oferta ${p.marca}`).slice(0, 120), p.marca, ini, fin, p.desc_tienda, PASO,
+        String(b.origen || p.origen).slice(0, 10), (req.admin && req.admin.usuario) || '', String(b.nota || '').slice(0, 400) || null,
+        M ? 'programada' : 'por_aprobar']);
       const cid = r.insertId;
       // desc_pct = 95 significa "al piso" (así, si cambia el costo, sigue pegado al piso nuevo)
       await portalPool.query(`INSERT INTO promo_items (campana_id, vid, sku, nombre, lista, desc_pct, a_costo, razon, costo_base, costo_max, piso, precio, tramo, lote_ref, extremo_ok, alerta_costo, precio_manual) VALUES ?`,
@@ -880,6 +926,7 @@ Productos: ${JSON.stringify(lote)}`;
           String(x.tramo || '').slice(0, 80), x.lote_ref, x.extremo_ok ? 1 : 0, String(x.alerta_costo || '').slice(0, 400) || null,
           /^Manual/.test(String(razones[x.vid] || '')) && !x.a_costo ? x.precio : null])]);
       let aplicado = null;
+      if (!M) return res.json({ ok: true, id: cid, items: filas.length, por_aprobar: true });
       if (ini.getTime() <= Date.now() && erpWritePool) {
         const [[c]] = await portalPool.query(`SELECT * FROM promo_campanas WHERE id=?`, [cid]);
         aplicado = await aplicarCampana(c);
@@ -894,7 +941,7 @@ Productos: ${JSON.stringify(lote)}`;
           SUM(i.estado='activo') activos, SUM(i.estado='pendiente') pendientes, SUM(i.estado='restaurado') restaurados,
           SUM(i.estado='conflicto') conflictos, SUM(i.estado='omitido') omitidos, COUNT(i.id) items
         FROM promo_campanas c LEFT JOIN promo_items i ON i.campana_id = c.id
-        GROUP BY c.id ORDER BY FIELD(c.estado,'activa','programada','terminada','cancelada'), c.inicio DESC LIMIT 200`);
+        GROUP BY c.id ORDER BY FIELD(c.estado,'por_aprobar','activa','programada','terminada','cancelada','rechazada'), c.inicio DESC LIMIT 200`);
       res.json({ campanas: cs, escritura: !!erpWritePool });
     } catch (e) { err(res, e); }
   });
@@ -941,7 +988,7 @@ Productos: ${JSON.stringify(lote)}`;
   app.post('/api/promo-campanas/:id/precio/:vid', ...ver, async (req, res) => {
     try {
       const c = await campana(req.params.id);
-      if (!['programada', 'activa'].includes(c.estado)) return res.status(400).json({ error: 'La campaña ya terminó' });
+      if (!['por_aprobar', 'programada', 'activa'].includes(c.estado)) return res.status(400).json({ error: 'La campaña ya terminó' });
       const [[it]] = await portalPool.query(`SELECT * FROM promo_items WHERE campana_id=? AND vid=? AND estado IN ('activo','pendiente')`, [c.id, Number(req.params.vid)]);
       if (!it) return res.status(404).json({ error: 'Ese SKU no está activo en la campaña' });
       const lista = Number(it.lista), actual = Number(it.precio);
@@ -976,10 +1023,52 @@ Productos: ${JSON.stringify(lote)}`;
       res.json(await aplicarCampana(c));
     } catch (e) { err(res, e); }
   });
-  app.post('/api/promo-campanas/:id/terminar', ...mw, async (req, res) => {
+  // SKUs de una campaña (para reutilizarla como base de una nueva)
+  app.get('/api/promo-campanas/:id/skus', ...ver, async (req, res) => {
     try {
       const c = await campana(req.params.id);
-      if (c.estado === 'programada') {
+      const [items] = await portalPool.query(`SELECT vid, sku, nombre, desc_pct, precio, lista, precio_manual, a_costo, estado FROM promo_items
+        WHERE campana_id=? AND estado <> 'omitido' ORDER BY nombre`, [c.id]);
+      res.json({ campana: { id: c.id, nombre: c.nombre, marca: c.marca, estado: c.estado }, items });
+    } catch (e) { err(res, e); }
+  });
+  // Aprobar una campaña creada por un supervisor: pasa a programada y, si ya empezó, se aplica
+  app.post('/api/promo-campanas/:id/aprobar', ...mw, async (req, res) => {
+    try {
+      const c = await campana(req.params.id);
+      if (c.estado !== 'por_aprobar') return res.status(400).json({ error: 'La campaña no está esperando aprobación' });
+      if (new Date(c.fin).getTime() <= Date.now()) return res.status(400).json({ error: 'La fecha de fin ya pasó: recházala o pide que la creen de nuevo' });
+      // SKUs que mientras tanto entraron a otra campaña: se omiten
+      const oc = await ocupados(c.id);
+      const [its] = await portalPool.query(`SELECT id, vid FROM promo_items WHERE campana_id=? AND estado='pendiente'`, [c.id]);
+      for (const it of its) if (oc[it.vid]) await portalPool.query(`UPDATE promo_items SET estado='omitido', nota=? WHERE id=?`, [`Ya está en la campaña #${oc[it.vid].id}`, it.id]);
+      await portalPool.query(`UPDATE promo_campanas SET estado='programada', aprobada_por=?, aprobada_en=NOW() WHERE id=? AND estado='por_aprobar'`,
+        [(req.admin && req.admin.usuario) || '', c.id]);
+      let aplicado = null;
+      if (new Date(c.inicio).getTime() <= Date.now() && erpWritePool) aplicado = await aplicarCampana({ ...c, estado: 'programada' });
+      res.json({ ok: true, aplicado, omitidos_por_otra: its.filter(it => oc[it.vid]).length });
+    } catch (e) { err(res, e); }
+  });
+  app.post('/api/promo-campanas/:id/rechazar', ...mw, async (req, res) => {
+    try {
+      const c = await campana(req.params.id);
+      if (c.estado !== 'por_aprobar') return res.status(400).json({ error: 'La campaña no está esperando aprobación' });
+      const motivo = String((req.body && req.body.motivo) || '').trim().slice(0, 400) || null;
+      await portalPool.query(`UPDATE promo_items SET estado='omitido', nota='Campaña rechazada' WHERE campana_id=? AND estado='pendiente'`, [c.id]);
+      await portalPool.query(`UPDATE promo_campanas SET estado='rechazada', terminada_en=NOW(), aprobada_por=?, rechazo=? WHERE id=?`,
+        [(req.admin && req.admin.usuario) || '', motivo, c.id]);
+      res.json({ ok: true });
+    } catch (e) { err(res, e); }
+  });
+  app.post('/api/promo-campanas/:id/terminar', ...ver, async (req, res) => {
+    try {
+      const c = await campana(req.params.id);
+      // Supervisor: solo puede retirar SU campaña mientras espera aprobación
+      if (!esMaestro(req)) {
+        if (c.estado !== 'por_aprobar' || c.creado_por !== ((req.admin && req.admin.usuario) || ''))
+          return res.status(403).json({ error: 'Solo el administrador puede terminar o cancelar campañas' });
+      }
+      if (c.estado === 'programada' || c.estado === 'por_aprobar') {
         await portalPool.query(`UPDATE promo_items SET estado='omitido', nota='Campaña cancelada' WHERE campana_id=? AND estado='pendiente'`, [c.id]);
         await portalPool.query(`UPDATE promo_campanas SET estado='cancelada', terminada_en=NOW() WHERE id=?`, [c.id]);
         return res.json({ ok: true, cancelada: true });

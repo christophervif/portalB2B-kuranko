@@ -883,7 +883,7 @@ async function verComo(id) {
   if (!confirm(`¿Abrir el portal como "${u.nombre_cliente}"?\n\nSe abre en una pestaña nueva y tu sesión de administrador no se cierra.`)) return;
   try {
     const r = await api('/api/clientes-gestion/ver-como-cliente', { portal_user_id: id });
-    const win = window.open('/index.html#vercomo=' + encodeURIComponent(r.token), '_blank');
+    const win = window.open('/b2b#vercomo=' + encodeURIComponent(r.token), '_blank');
     if (!win) return showToast('Permite las ventanas emergentes para este sitio', true);
     showToast('Abriendo portal como ' + u.nombre_cliente + ' ✓');
   } catch (e) { showToast(e.message, true); }

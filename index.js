@@ -26,6 +26,20 @@ app.use((req, res, next) => {
     return res.set('Cache-Control', 'no-cache').sendFile(path.join(__dirname, 'public', 'bikes.html'));
   next();
 });
+// portal.kuranko.pe: direcciones limpias.
+//   /b2b   → portal del cliente (public/index.html)
+//   /admin → panel de administración (public/admin.html)
+//   /      → redirige a /b2b (en bikes.kuranko.pe el middleware de arriba ya respondió con la tienda)
+// /index.html y /admin.html siguen funcionando para no romper enlaces ni marcadores viejos.
+// Solo GET: las rutas de la API /admin/... (login, accesos…) no se ven afectadas.
+const paginaHtml = (archivo) => (req, res) =>
+  res.set('Cache-Control', 'no-cache').sendFile(path.join(__dirname, 'public', archivo));
+app.get('/b2b', paginaHtml('index.html'));
+app.get('/admin', paginaHtml('admin.html'));
+app.get('/', (req, res) => {
+  const q = req.url.indexOf('?');
+  res.redirect(302, '/b2b' + (q >= 0 ? req.url.slice(q) : ''));
+});
 // Estáticos: el HTML SIEMPRE revalida (no-cache + etag) para no servir versiones
 // viejas tras un deploy; los demás recursos sí se cachean 1h. La compresión gzip
 // (arriba) es la que ahorra egress, no la caché.

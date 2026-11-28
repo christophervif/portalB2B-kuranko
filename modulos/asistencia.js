@@ -34,6 +34,11 @@
 //  horas; si trabaja ese día, todo lo trabajado va a su saldo a favor. Se
 //  precargan los feriados nacionales de Perú (2026 y 2027) y se editan en Ajustes.
 //
+//  Modo "solo computadoras autorizadas" (Sedes): si está activo, únicamente se
+//  puede marcar desde los equipos que el administrador autorizó (p. ej. la PC de
+//  la tienda). Desde cualquier otro dispositivo la marca se rechaza con
+//  "Error de validación, prueba en otro dispositivo.".
+//
 //  Control cruzado (pasivo): lee del sistema principal (solo lectura) la primera
 //  y la última acción de cada usuario en el día (ventas, movimientos de stock…)
 //  para comparar "marcó a las 8:55" con "empezó a trabajar a las 9:30".
@@ -178,6 +183,8 @@ module.exports = function registrarAsistencia({
         creado_por VARCHAR(80) NULL
       )`);
     try { await portalPool.query(`ALTER TABLE asist_config ADD COLUMN feriados_ini TINYINT NOT NULL DEFAULT 0`); } catch (e) { /* ya existe */ }
+    // Solo marcar desde equipos autorizados (lista global, p. ej. la PC de la tienda)
+    try { await portalPool.query(`ALTER TABLE asist_config ADD COLUMN solo_equipos TINYINT NOT NULL DEFAULT 0, ADD COLUMN equipos_marcado TEXT NULL`); } catch (e) { /* ya existen */ }
     const [[ini]] = await portalPool.query(`SELECT feriados_ini FROM asist_config WHERE id=1`);
     if (ini && !ini.feriados_ini) {
       for (const [f, n] of FERIADOS_PERU) await portalPool.query(`INSERT IGNORE INTO asist_feriados (fecha, nombre, creado_por) VALUES (?,?,'precarga')`, [f, n]);
@@ -237,6 +244,8 @@ module.exports = function registrarAsistencia({
     const [r] = await portalPool.query(`SELECT * FROM asist_sedes ${soloActivas ? 'WHERE activo=1' : ''} ORDER BY nombre`);
     return r.map(s => ({ ...s, lat: s.lat == null ? null : Number(s.lat), lng: s.lng == null ? null : Number(s.lng), ips: listaIps(s.ips) }));
   }
+  const ERROR_EQUIPO = 'Error de validación, prueba en otro dispositivo.';
+  const equipoValido = x => /^[A-Za-z0-9-]{8,64}$/.test(x || '') ? x : null;
   const parsearEquipos = t => { try { const a = JSON.parse(t || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
 
   // Ficha del trabajador (se crea sola la primera vez que la necesita)
@@ -364,6 +373,8 @@ module.exports = function registrarAsistencia({
         })()),
         saldo: p.controlar ? ((await saldosActuales(usuario))[0] || null) : null,
         ip, ip_local: !!sedeIp, sede_ip: sedeIp ? sedeIp.nombre : null,
+        solo_equipos: !!c.solo_equipos,
+        equipo_autorizado: !!equipoValido(req.query.equipo) && parsearEquipos(c.equipos_marcado).some(x => x.id === req.query.equipo),
         hay_sedes: sedes.length > 0
       });
     } catch (e) { res.status(500).json({ error: 'Error al leer tu estado: ' + e.message }); }
@@ -378,6 +389,15 @@ module.exports = function registrarAsistencia({
       const hoy = fechaLimaDe(ahora);
       const [p, c, sedes, marcas] = await Promise.all([fichaDe(usuario, !(req.admin && req.admin.maestro)), leerConfig(), leerSedes(), marcasDelDia(usuario, hoy)]);
       if (!p.controlar) return res.status(400).json({ error: 'Tu usuario no tiene control de asistencia.' });
+
+      // Modo "solo computadoras autorizadas": cualquier otro dispositivo se rechaza
+      const b0 = req.body || {};
+      const soloEquipos = !!c.solo_equipos;
+      if (soloEquipos) {
+        const eq = equipoValido(b0.equipo);
+        if (!eq || !parsearEquipos(c.equipos_marcado).some(x => x.id === eq))
+          return res.status(403).json({ error: ERROR_EQUIPO, codigo: 'equipo_no_autorizado' });
+      }
 
       let tipo;
       if (!marcas.entrada) tipo = 'entrada';
@@ -397,10 +417,13 @@ module.exports = function registrarAsistencia({
       // 1) Red del local
       const sedeIp = sedes.find(s => s.ips.includes(ip));
       if (sedeIp) { metodo = 'ip'; sedeId = sedeIp.id; }
+      // Equipo autorizado: ya prueba que está en la tienda (no se pide GPS ni se observa)
+      if (soloEquipos && !sedeIp) { metodo = 'equipo'; sedeId = sedes[0] ? sedes[0].id : null; }
 
       // 2) GPS (se guarda siempre que venga, aunque la IP ya valide)
       const g = b.gps;
-      if (g && isFinite(g.lat) && isFinite(g.lng) && Math.abs(g.lat) <= 90 && Math.abs(g.lng) <= 180) {
+      if (soloEquipos) { /* no aplica */ }
+      else if (g && isFinite(g.lat) && isFinite(g.lng) && Math.abs(g.lat) <= 90 && Math.abs(g.lng) <= 180) {
         lat = Number(g.lat); lng = Number(g.lng); prec = isFinite(g.precision) ? Math.round(g.precision) : null;
         const conCoord = sedes.filter(s => s.lat != null && s.lng != null);
         let cerca = null;
@@ -418,10 +441,11 @@ module.exports = function registrarAsistencia({
         motivos.push(b.gps_error ? 'Sin ubicación: ' + recortar(b.gps_error, 80) : 'Sin ubicación');
       }
 
-      // 3) Equipo registrado
-      const equipo = /^[A-Za-z0-9-]{8,64}$/.test(b.equipo || '') ? b.equipo : null;
+      // 3) Equipo registrado (en modo "solo computadoras autorizadas" ya se validó arriba)
+      const equipo = equipoValido(b.equipo);
       const equipos = parsearEquipos(p.equipos);
-      if (!equipo) motivos.push('Equipo sin identificar');
+      if (soloEquipos) { /* equipo compartido de la tienda: no se liga al trabajador */ }
+      else if (!equipo) motivos.push('Equipo sin identificar');
       else if (!equipos.some(e => e.id === equipo)) {
         if (equipos.length < MAX_EQUIPOS) {
           equipos.push({ id: equipo, etiqueta: recortar(b.equipo_nombre, 60) || 'Equipo ' + (equipos.length + 1), desde: hoy });
@@ -606,7 +630,7 @@ module.exports = function registrarAsistencia({
   // ¿La marca prueba que estaba en el local? (internet de la tienda, GPS dentro, o puesta a mano)
   // (una marca aprobada por el administrador también cuenta: él confirmó que era válida)
   const marcaEnLocal = m => !!m && m.estado !== 'rechazada' &&
-    (m.metodo === 'ip' || m.metodo === 'manual' || m.estado === 'aprobada' || (m.metodo === 'gps' && !/Fuera del local/i.test(m.motivos || '')));
+    (m.metodo === 'ip' || m.metodo === 'equipo' || m.metodo === 'manual' || m.estado === 'aprobada' || (m.metodo === 'gps' && !/Fuera del local/i.test(m.motivos || '')));
 
   // Línea de tiempo de un día: tramos "local" / "fuera" / "incierto" / "sin_senal" / "desconocido"
   //   eventos: geo del trabajador (ordenados) {e:'salida'|'entrada'|'pos', t:Date, dentro, dist}
@@ -848,6 +872,7 @@ module.exports = function registrarAsistencia({
       mar.forEach(m => {
         const d = deUtcSql(m.ts_s);
         const como = m.metodo === 'ip' ? 'desde el internet de ' + (m.sede || 'la tienda')
+          : m.metodo === 'equipo' ? 'desde la computadora autorizada de ' + (m.sede || 'la tienda')
           : m.metodo === 'gps' ? (m.distancia_m != null ? `con GPS, a ${m.distancia_m} m de ${m.sede || 'la tienda'}` : 'con GPS')
           : m.metodo === 'manual' ? 'puesta a mano por ' + (m.revisado_por || m.creado_por || 'el administrador')
           : 'sin poder comprobar dónde estaba';
@@ -1089,6 +1114,38 @@ module.exports = function registrarAsistencia({
   });
 
   // ── Sedes ──
+  // ── Computadoras autorizadas para marcar ──
+  app.get('/api/asistencia/admin/equipos-marcado', authAdmin, mAsis, async (req, res) => {
+    try {
+      await asegurarTablas();
+      const c = await leerConfig();
+      res.json({ solo_equipos: !!c.solo_equipos, equipos: parsearEquipos(c.equipos_marcado) });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/asistencia/admin/equipos-marcado', authAdmin, mAsis, async (req, res) => {
+    try {
+      await asegurarTablas();
+      const b = req.body || {};
+      const c = await leerConfig();
+      let lista = parsearEquipos(c.equipos_marcado);
+      let solo = !!c.solo_equipos;
+      if (b.accion === 'autorizar') {
+        const eq = equipoValido(b.equipo);
+        if (!eq) return res.status(400).json({ error: 'No se pudo identificar este equipo' });
+        lista = lista.filter(x => x.id !== eq);
+        lista.push({ id: eq, etiqueta: recortar(b.etiqueta, 60) || 'Computadora', desde: fechaLimaDe(new Date()), por: quien(req) });
+      } else if (b.accion === 'quitar') {
+        lista = lista.filter(x => x.id !== b.equipo);
+        if (!lista.length) solo = false; // sin equipos no se podría marcar desde ningún lado
+      } else if (b.accion === 'modo') {
+        if (b.activo && !lista.length) return res.status(400).json({ error: 'Primero autoriza la computadora de la tienda (ábrela desde esa PC y pulsa "Autorizar esta computadora").' });
+        solo = !!b.activo;
+      } else return res.status(400).json({ error: 'Acción inválida' });
+      await portalPool.query(`UPDATE asist_config SET equipos_marcado=?, solo_equipos=? WHERE id=1`, [JSON.stringify(lista), solo ? 1 : 0]);
+      res.json({ ok: true, solo_equipos: solo, equipos: lista });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   app.get('/api/asistencia/admin/sedes', authAdmin, mAsis, async (req, res) => {
     try { await asegurarTablas(); res.json({ sedes: await leerSedes(false), mi_ip: ipCliente(req) }); }
     catch (e) { res.status(500).json({ error: e.message }); }

@@ -8,8 +8,9 @@
 //    ventas.
 //  - TASAS por partida, IMPORTACIONES guardadas y MEMORIA producto↔partida:
 //    se guardan en la base del PORTAL (portalPool), en las tablas imp_*.
-//  - IA (Gemini): el navegador manda { model, prompt, pdf_base64 } y el
-//    servidor le agrega la CLAVE (GEMINI_API_KEY) y reenvía a Google. El PDF
+//  - IA (Gemini o Claude): el navegador manda { proveedor, model, prompt,
+//    pdf_base64 } y el servidor le agrega la CLAVE (GEMINI_API_KEY o
+//    ANTHROPIC_API_KEY) y reenvía a Google o a Anthropic. El PDF
 //    NO se almacena: solo vive en memoria durante el reenvío.
 //
 //  Todo va protegido por authAdmin + requiereModulo('importaciones').
@@ -234,17 +235,67 @@ module.exports = function registrarImportacion({
     }
   });
 
-  // ── 5) PROXY DE IA (Gemini) ────────────────────────────────────────────────
-  //    El navegador manda { model, prompt, pdf_base64 }. El servidor agrega la
-  //    CLAVE y reenvía a Google. Devuelve la respuesta cruda de Gemini (la app
-  //    ya parsea candidates[].content.parts[].text). El PDF NO se almacena.
+  // ── 5) PROXY DE IA (Gemini o Claude) ───────────────────────────────────────
+  //    El navegador manda { proveedor, model, prompt, pdf_base64 | pdfs_base64 }.
+  //    proveedor = 'gemini' (por defecto) o 'claude'. El servidor agrega la CLAVE
+  //    (GEMINI_API_KEY o ANTHROPIC_API_KEY) y reenvía. Con Claude, la respuesta se
+  //    convierte al MISMO formato de Gemini (candidates[].content.parts[].text),
+  //    así la app no cambia su forma de leerla. El PDF NO se almacena.
   //    OJO: el body trae el PDF en base64 (varios MB). El parser global de
   //    index.js debe permitir ese tamaño (ver el express.json({limit}) de ahí).
+  app.get('/api/importacion/ia/estado', authAdmin, mImp, (req, res) => {
+    res.json({ gemini: !!process.env.GEMINI_API_KEY, claude: !!process.env.ANTHROPIC_API_KEY });
+  });
+
+  async function iaGemini({ model, prompt, pdfs }) {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) return { status: 500, json: { error: 'GEMINI_API_KEY no está configurada en el servidor' } };
+    const mdl = (model || 'gemini-3.6-flash').replace(/[^a-zA-Z0-9.\-]/g, '');
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent?key=${encodeURIComponent(key)}`;
+    const body = {
+      contents: [{ parts: [
+        ...pdfs.map(d => ({ inline_data: { mime_type: 'application/pdf', data: d } })),
+        { text: prompt }
+      ] }],
+      generationConfig: { temperature: 0, response_mime_type: 'application/json' }
+    };
+    const g = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: g.status, raw: await g.text() }; // reenvía tal cual
+  }
+
+  async function iaClaude({ model, prompt, pdfs }) {
+    const key = process.env.ANTHROPIC_API_KEY;
+    if (!key) return { status: 500, json: { error: 'ANTHROPIC_API_KEY no está configurada en el servidor (Railway → Variables)' } };
+    const mdl = (model || 'claude-sonnet-5-5').replace(/[^a-zA-Z0-9.\-]/g, '');
+    const body = {
+      model: mdl,
+      max_tokens: 16000,
+      messages: [{ role: 'user', content: [
+        ...pdfs.map(d => ({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: d } })),
+        { type: 'text', text: prompt + '\n\nResponde solo con el JSON, sin ``` ni texto adicional.' }
+      ] }]
+    };
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify(body)
+    });
+    const raw = await r.text();
+    if (!r.ok) {
+      let msg = raw;
+      try { const j = JSON.parse(raw); msg = (j.error && j.error.message) || raw; } catch (e) {}
+      return { status: r.status, json: { error: 'Claude: ' + msg } };
+    }
+    let j; try { j = JSON.parse(raw); } catch (e) { return { status: 502, json: { error: 'Claude devolvió una respuesta ilegible' } }; }
+    let text = (j.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('');
+    text = text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
+    // Mismo formato que Gemini para que la app no cambie.
+    return { status: 200, json: { candidates: [{ content: { parts: [{ text }] } }], proveedor: 'claude', model: mdl, stop_reason: j.stop_reason } };
+  }
+
   app.post('/api/importacion/ia', authAdmin, mImp, async (req, res) => {
     try {
-      const key = process.env.GEMINI_API_KEY;
-      if (!key) return res.status(500).json({ error: 'GEMINI_API_KEY no está configurada en el servidor' });
-      const { model, prompt, pdf_base64, pdfs_base64 } = req.body || {};
+      const { proveedor, model, prompt, pdf_base64, pdfs_base64 } = req.body || {};
       // Acepta un solo PDF (pdf_base64) o VARIOS (pdfs_base64: array). Se usa
       // para leer con IA la Consulta de Declaración + Consulta de Series (courier
       // por empresa privada, sin reporte de DUA descargable) en una sola llamada.
@@ -252,23 +303,11 @@ module.exports = function registrarImportacion({
         ? pdfs_base64.filter(Boolean)
         : (pdf_base64 ? [pdf_base64] : []);
       if (!prompt || !pdfs.length) return res.status(400).json({ error: 'Falta el prompt o el PDF' });
-      const mdl = (model || 'gemini-3.6-flash').replace(/[^a-zA-Z0-9.\-]/g, '');
-
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent?key=${encodeURIComponent(key)}`;
-      const body = {
-        contents: [{ parts: [
-          ...pdfs.map(d => ({ inline_data: { mime_type: 'application/pdf', data: d } })),
-          { text: prompt }
-        ] }],
-        generationConfig: { temperature: 0, response_mime_type: 'application/json' }
-      };
-      const g = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      const text = await g.text(); // reenvía tal cual
-      res.status(g.status).type('application/json').send(text);
+      const r = (String(proveedor || '').toLowerCase() === 'claude')
+        ? await iaClaude({ model, prompt, pdfs })
+        : await iaGemini({ model, prompt, pdfs });
+      if (r.raw != null) return res.status(r.status).type('application/json').send(r.raw);
+      res.status(r.status).json(r.json);
     } catch (e) {
       console.error('[importacion] ia', e.message);
       res.status(500).json({ error: 'Error llamando a la IA' });

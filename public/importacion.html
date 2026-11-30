@@ -138,13 +138,15 @@
       <span class="hint" style="flex:1;min-width:220px"><b>Compra</b> habilita la DUA, la liquidación real y el paso de <b>📥 Recepción</b>. <b>Cotización</b> los oculta.</span>
     </div>
     <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:9px;padding:11px 13px">
-      <div style="font-weight:800;color:#1e40af;font-size:13px;margin-bottom:6px">🤖 Leer factura con IA (Gemini) — adjunta el PDF y listo</div>
+      <div style="font-weight:800;color:#1e40af;font-size:13px;margin-bottom:6px">🤖 Leer factura con IA (<span id="ai_provName">Gemini</span>) — adjunta el PDF y listo</div>
       <div class="grid">
-        <div><label>Modelo</label><input id="ai_model" value="gemini-3.6-flash"></div>
+        <div><label>IA</label><select id="ai_prov" onchange="cambiarProveedorIA()"><option value="gemini">Gemini (Google)</option><option value="claude">Claude (Anthropic)</option></select></div>
+        <div><label>Modelo</label><input id="ai_model" value="gemini-3.6-flash" list="ai_models" onchange="_lsSet('imp_ia_model_'+$('ai_prov').value,this.value.trim())"><datalist id="ai_models"></datalist></div>
         <div><label>Invoice (PDF)</label><input id="ai_pdf" type="file" accept="application/pdf" onchange="setInvoiceFile(this.files[0])"></div>
       </div>
       <div class="actions"><button class="btn btn-blue" onclick="leerConIA()">🤖 Extraer del PDF con IA</button><button class="btn-sm" id="btnPrev" onclick="previsualizarFactura()">👁 Previsualizar factura</button><span class="hint" id="ai_status"></span></div>
-      <div class="hint">La IA lee el PDF en el servidor del portal (la clave de Gemini está protegida ahí; no se pega aquí ni se guarda el PDF). Identifica el <b>proveedor</b>, el <b>N° de factura</b> y las líneas (todo editable). Si el modelo da error, prueba <b>gemini-3.7-flash</b> o <b>gemini-flash-latest</b>.</div>
+      <label style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;margin:4px 0"><input type="checkbox" id="ai_fallback" checked onchange="_lsSet('imp_ia_fallback',this.checked?'1':'0')" style="width:auto"> Si la IA elegida falla, intentar automáticamente con la otra</label>
+      <div class="hint">La IA lee el PDF en el servidor del portal (las claves de Gemini y Claude están protegidas ahí; no se pegan aquí ni se guarda el PDF). Identifica el <b>proveedor</b>, el <b>N° de factura</b> y las líneas (todo editable). Si Gemini da error, cambia a <b>Claude</b> en el selector <b>IA</b> (o prueba otro modelo de la lista). <span id="ai_keys"></span></div>
       <div id="invoicePrev" class="hide" style="margin-top:8px"><iframe id="invoiceFrame" style="width:100%;height:70vh;border:1px solid #cbd5e1;border-radius:8px"></iframe></div>
     </div>
     <div class="note">O pega las líneas manualmente como <b>código &nbsp;·&nbsp; descripción &nbsp;·&nbsp; cantidad &nbsp;·&nbsp; precio</b> (separadas por TAB, una por línea), o usa el ejemplo.</div>
@@ -201,7 +203,7 @@
   </div>
   <div class="card" id="cardLiqTop" style="order:-2;border:2px solid #bfdbfe;background:#f8fbff">
     <h2>📄 Subir liquidación / constancia (lo primero)</h2>
-    <div class="hint" style="margin-bottom:6px">Adjunta el PDF de la <b>liquidación / constancia</b> y la IA rellena los impuestos reales. Solo aplica en <b>Compra</b>. Usa tu misma API key de Gemini (la de la pestaña Factura).</div>
+    <div class="hint" style="margin-bottom:6px">Adjunta el PDF de la <b>liquidación / constancia</b> y la IA rellena los impuestos reales. Solo aplica en <b>Compra</b>. Usa la misma IA elegida en la pestaña Factura (Gemini o Claude).</div>
     <div class="grid"><div><label>PDF de liquidación / constancia</label><input id="liq_pdf" type="file" accept="application/pdf"></div></div>
     <div class="actions"><button class="btn btn-blue" onclick="leerLiquidacionIA()">🤖 Extraer liquidación</button><button class="btn-sm" id="liqPrevBtn" onclick="togglePreview('liq_pdf','liqPrev','liqPrevBtn')">👁 Ver documento</button><span class="hint" id="liq_status"></span></div>
     <div id="liqPrev" class="hide" style="margin-top:8px"><iframe style="width:100%;height:60vh;border:1px solid #cbd5e1;border-radius:8px"></iframe></div>
@@ -666,18 +668,61 @@ function parseLineas(txt){
     return{item:'',desc:l,qty:1,exw:0,total:''};
   });
 }
+// ── IA: Gemini o Claude (selector en Factura → SKU) ──
+// El servidor devuelve SIEMPRE el formato de Gemini (candidates[].content.parts[].text).
+const IA_MODELOS={gemini:['gemini-3.6-flash','gemini-3.7-flash','gemini-3.8-flash','gemini-flash-latest'],claude:['claude-sonnet-5-5','claude-opus-5-5','claude-haiku-5-5']};
+const IA_NOMBRE={gemini:'Gemini',claude:'Claude'};
+function _iaProv(){const v=$('ai_prov')&&$('ai_prov').value;return v==='claude'?'claude':'gemini';}
+function _iaModelo(prov){
+  if(prov===_iaProv()){const v=$('ai_model')&&$('ai_model').value.trim();if(v)return v;}
+  return _lsGet('imp_ia_model_'+prov)||IA_MODELOS[prov][0];
+}
+function cambiarProveedorIA(){
+  const prov=_iaProv();_lsSet('imp_ia_prov',prov);
+  if($('ai_model'))$('ai_model').value=_lsGet('imp_ia_model_'+prov)||IA_MODELOS[prov][0];
+  if($('ai_models'))$('ai_models').innerHTML=IA_MODELOS[prov].map(m=>`<option value="${m}">`).join('');
+  if($('ai_provName'))$('ai_provName').textContent=IA_NOMBRE[prov];
+}
+function initIA(){
+  const p=_lsGet('imp_ia_prov');if(p&&$('ai_prov'))$('ai_prov').value=(p==='claude'?'claude':'gemini');
+  if($('ai_fallback'))$('ai_fallback').checked=_lsGet('imp_ia_fallback')!=='0';
+  cambiarProveedorIA();
+  fetch(API+'/ia/estado',{headers:_authHeaders()}).then(r=>r.ok?r.json():null).then(j=>{
+    if(!j||!$('ai_keys'))return;
+    const falta=['gemini','claude'].filter(k=>!j[k]).map(k=>k==='claude'?'ANTHROPIC_API_KEY':'GEMINI_API_KEY');
+    $('ai_keys').innerHTML=falta.length?'<b style="color:#b45309">⚠ Falta configurar en el servidor: '+falta.join(', ')+'</b>':'✓ Gemini y Claude configurados.';
+  }).catch(()=>{});
+}
+// Llama a la IA con el proveedor elegido; si falla y está marcada la casilla, prueba con el otro.
+// Devuelve el texto de la respuesta. onEstado(msg) muestra el progreso.
+async function llamarIA(body,onEstado){
+  const prim=_iaProv(), otro=prim==='claude'?'gemini':'claude';
+  const orden=($('ai_fallback')&&!$('ai_fallback').checked)?[prim]:[prim,otro];
+  let ultimo='';
+  for(let i=0;i<orden.length;i++){
+    const prov=orden[i], model=_iaModelo(prov);
+    if(onEstado)onEstado('🤖 Leyendo con '+IA_NOMBRE[prov]+' ('+model+')…'+(i?' · '+IA_NOMBRE[prim]+' falló':''));
+    try{
+      const resp=await fetch(API+'/ia',{method:'POST',headers:_authHeaders(true),body:JSON.stringify({...body,proveedor:prov,model})});
+      if(!resp.ok){const t=await resp.text();throw new Error(IA_NOMBRE[prov]+' '+resp.status+' — '+t.slice(0,180));}
+      const data=await resp.json();
+      const txt=(data.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
+      if(!txt.trim())throw new Error(IA_NOMBRE[prov]+' devolvió una respuesta vacía');
+      return {txt,prov,model,fallo:i?ultimo:''};
+    }catch(e){ultimo=e.message;}
+  }
+  throw new Error(ultimo);
+}
 async function leerConIA(){
-  const model=$('ai_model').value.trim()||'gemini-3.6-flash';
   const f=$('ai_pdf').files[0];
   if(!f){$('ai_status').textContent='Adjunta el PDF de la factura.';return;}
   $('ai_status').textContent='🤖 Leyendo con IA…';
+  let iaUsada='';
   try{
     const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(f);});
     const prompt='De esta factura de proveedor devuelve ÚNICAMENTE un objeto JSON (sin texto adicional ni markdown) con la forma {"proveedor": string, "empresa_compradora": string, "invoice": string, "date": string, "envio": number, "items": [{"item","desc","desc_es","marca","qty","price","total"}]}. envio = costo de ENVÍO/FLETE/SHIPPING de la factura como número (el cargo de transporte/handling que cobra el proveedor), 0 si no aparece. proveedor = nombre/razón social del EMISOR/vendedor de la factura; empresa_compradora = nombre del COMPRADOR (destinatario / bill-to / sold-to); invoice = número de factura/invoice tal como aparece; date = fecha en formato AAAA-MM-DD si aparece; items = SOLO líneas de PRODUCTO: item = código o número de parte del proveedor como string ("" si no hay); desc = descripción del producto TAL CUAL en la factura (idioma original); desc_es = la MISMA descripción traducida al ESPAÑOL de repuestos de bicicleta (ej: brake→freno, rotor/disc→disco, pads→pastillas, lever→palanca, adapter→adaptador, hose→manguera, bleed kit→kit de purga, spacer→espaciador, front→delantero, rear→trasero); marca = la MARCA/fabricante del producto si se puede identificar (del nombre del ítem o, si el proveedor es la propia marca, esa marca), "" si no; qty = cantidad como número; price = precio UNITARIO de lista como número; total = importe FINAL de esa línea como número, es decir el monto que realmente se cobra por ese producto DESPUÉS de aplicar cualquier descuento de línea. Si la línea NO tiene descuento, total = price × qty. Si tiene descuento, total = el valor final con el descuento ya aplicado. Excluye envío, flete, handling, impuestos, subtotales globales, totales de la factura, líneas de descuento sueltas, instrucciones de transferencia/pago y cualquier fila que no sea un producto.';
-    const resp=await fetch(API+'/ia',{method:'POST',headers:_authHeaders(true),body:JSON.stringify({model,prompt,pdf_base64:b64})});
-    if(!resp.ok){const t=await resp.text();throw new Error('IA '+resp.status+' — '+t.slice(0,180));}
-    const data=await resp.json();
-    const txt=(data.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
+    const ia=await llamarIA({prompt,pdf_base64:b64},m=>{$('ai_status').textContent=m;});
+    const txt=ia.txt; iaUsada=' · '+IA_NOMBRE[ia.prov]+(ia.fallo?' (respaldo: '+IA_NOMBRE[ia.prov==='claude'?'gemini':'claude']+' falló)':'');
     let obj;try{obj=JSON.parse(txt);}catch(e){const m=txt.match(/[\[{][\s\S]*[\]}]/);obj=m?JSON.parse(m[0]):null;}
     const arr=Array.isArray(obj)?obj:((obj&&obj.items)||[]);
     if(!arr.length)throw new Error('La IA no devolvió líneas legibles.');
@@ -692,7 +737,7 @@ async function leerConIA(){
     }
     aiRich={};arr.forEach(o=>{if(o.item!=null&&String(o.item).trim()!=='')aiRich[String(o.item).trim()]={desc_es:o.desc_es||'',marca:o.marca||''};});
     $('f_paste').value=arr.map(o=>{const disc=(o.total!=null&&o.total!==''&&Math.abs((+o.total)-(+o.price||0)*(+o.qty||0))>0.01)?o.total:'';return [o.item||'',o.desc||'',o.qty??'',o.price??'',disc].join('\t');}).join('\n');
-    $('ai_status').textContent=arr.length+' líneas ✓'+(obj&&obj.invoice?' · factura '+obj.invoice:'')+provTxt;
+    $('ai_status').textContent=arr.length+' líneas ✓'+(obj&&obj.invoice?' · factura '+obj.invoice:'')+provTxt+iaUsada;
     // Construye facMatches directo del resultado de la IA (conserva desc_es y marca de cada línea)
     facMatches=arr.map(o=>{const disc=(o.total!=null&&o.total!==''&&Math.abs((+o.total)-(+o.price||0)*(+o.qty||0))>0.01)?(+o.total):'';const l={item:o.item||'',desc:o.desc||'',desc_es:o.desc_es||'',marca:o.marca||'',qty:+o.qty||0,exw:+o.price||0,total:disc};return {...l,...matchLinea(l)};});
     modoManual=false; renderFactura(); autoModoPorFactura();
@@ -1782,16 +1827,13 @@ function exportAllSaved(){const b=new Blob([JSON.stringify(saved,null,2)],{type:
 function importSaved(ev){const f=ev.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=e=>{try{const a=JSON.parse(e.target.result);if(Array.isArray(a)){saved=a;persistSaved();renderSavedList();alert(a.length+' importaciones importadas ✓');}else alert('Archivo inválido');}catch(err){alert('Archivo inválido: '+err.message);}};rd.readAsText(f);}
 
 async function leerLiquidacionIA(){
-  const model=($('ai_model')&&$('ai_model').value.trim())||'gemini-3.6-flash';
   const f=$('liq_pdf').files[0];
   if(!f){$('liq_status').textContent='Adjunta el PDF de la liquidación/constancia.';return;}
   $('liq_status').textContent='🤖 Leyendo…';
   try{
     const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(f);});
     const prompt='De este documento de liquidación de aduanas (DUA) devuelve ÚNICAMENTE un objeto JSON con los montos de la LIQUIDACIÓN en dólares: {"igv":number,"ipm":number,"av":number,"isc":number,"percepcion":number}. av = Ad Valorem. Usa 0 si algo no aparece. NO incluyas el total pagado en soles.';
-    const resp=await fetch(API+'/ia',{method:'POST',headers:_authHeaders(true),body:JSON.stringify({model,prompt,pdf_base64:b64})});
-    if(!resp.ok)throw new Error('IA '+resp.status+' — '+(await resp.text()).slice(0,150));
-    const data=await resp.json();const txt=(data.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
+    const txt=(await llamarIA({prompt,pdf_base64:b64},m=>{$('liq_status').textContent=m;})).txt;
     let o;try{o=JSON.parse(txt);}catch(e){const mm=txt.match(/{[\s\S]*}/);o=mm?JSON.parse(mm[0]):null;}
     if(!o)throw new Error('No se pudo leer la liquidación.');
     if($('tipoImp')){$('tipoImp').value='Compra';aplicarTipo();updateCodigo();}
@@ -2630,6 +2672,7 @@ function togglePreview(inputId,boxId,btnId){const f=$(inputId).files[0];const bo
 /* ---------- init ---------- */
 renderProvSelect();$('f_prov').dataset.prev=$('f_prov').value;
 cargarProveedores();
+initIA();
 if(typeof pdfjsLib!=='undefined')pdfjsLib.GlobalWorkerOptions.workerSrc='/vendor/pdf.worker.min.js';
 renderLocales();renderItems();updateCodigo();recalcTCSunat();explicarTCSunat();aplicarModo();aplicarTipo();aplicarMonedaTC();recalcPercepLiq();
 // Datos que vienen del portal (catálogo de Renzo + tasas/memoria/importaciones guardadas)

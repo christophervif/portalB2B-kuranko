@@ -149,9 +149,15 @@ function precioPromo(it, o) {
 
 // Precio puesto A MANO (en Crear campaña o en Campañas): se respeta aunque cambie el lote; solo sube si el
 // nuevo piso queda por encima. Devuelve null si con esos lotes ya no hay margen para descuento.
-function precioFijo(lista, cb, descTienda, aCosto, manual) {
+//  perdida = el maestro lo puso BAJO EL COSTO a propósito: se respeta su precio tal cual (no sube al costo).
+function precioFijo(lista, cb, descTienda, aCosto, manual, perdida) {
   lista = Number(lista) || 0;
   const p = precioPromo({ lista, costo_base: cb.costo, costo_max: cb.costo_max }, { desc_pct: 95, desc_tienda: descTienda, a_costo: aCosto });
+  if (perdida && Number(manual) > 0) {
+    const precio = arriba(Number(manual));
+    if (!(lista > 0) || precio >= lista) return null;
+    return { precio, piso: Math.min(p.piso || precio, precio), desc_real: Math.round((1 - precio / lista) * 1000) / 10 };
+  }
   if (p.piso == null || p.piso >= lista) return null;
   const precio = Math.max(arriba(Number(manual) || 0), p.piso);
   if (precio >= lista) return null;
@@ -242,11 +248,23 @@ module.exports = function registrarCampanas({ app, authAdmin, mInv, prodPool, po
       nota VARCHAR(300), aplicado_en DATETIME NULL, restaurado_en DATETIME NULL,
       INDEX (campana_id), INDEX (vid, estado))`);
     // Columnas agregadas después de la 1.ª versión (si la tabla ya existía)
-    for (const c of ['aprobada_por VARCHAR(80)', 'aprobada_en DATETIME NULL', 'rechazo VARCHAR(400)'])
+    for (const c of ['aprobada_por VARCHAR(80)', 'aprobada_en DATETIME NULL', 'rechazo VARCHAR(400)', 'base_id INT NULL'])
       await portalPool.query(`ALTER TABLE promo_campanas ADD COLUMN ${c}`).catch(() => {});
     for (const c of ['costo_max DECIMAL(12,2)', 'tramo VARCHAR(80)', 'lote_ref INT NULL', 'extremo_ok TINYINT DEFAULT 0',
-      'cambios_lote INT DEFAULT 0', 'alerta_costo VARCHAR(400)', 'precio_manual DECIMAL(12,2) NULL'])
+      'cambios_lote INT DEFAULT 0', 'alerta_costo VARCHAR(400)', 'precio_manual DECIMAL(12,2) NULL',
+      'precio_base DECIMAL(12,2) NULL', 'base_nota VARCHAR(300)', 'perdida_ok TINYINT DEFAULT 0'])
       await portalPool.query(`ALTER TABLE promo_items ADD COLUMN ${c}`).catch(() => {});
+    // Campañas EN PREPARACIÓN (compartidas): el avance se guarda solo y varios usuarios la trabajan a la vez,
+    // cada uno con sus permisos. Un registro por SKU con quién lo cambió (y si "a costo"/tope lo puso el maestro).
+    await portalPool.query(`CREATE TABLE IF NOT EXISTS promo_borr (
+      id INT AUTO_INCREMENT PRIMARY KEY, marca VARCHAR(60), nombre VARCHAR(120), form TEXT, form_ver INT DEFAULT 0,
+      origen VARCHAR(10), ver INT NOT NULL DEFAULT 0, estado VARCHAR(12) NOT NULL DEFAULT 'abierta',   -- abierta|enviada|descartada
+      creado_por VARCHAR(80), creado_en DATETIME DEFAULT CURRENT_TIMESTAMP, actualizado DATETIME DEFAULT CURRENT_TIMESTAMP,
+      campana_id INT NULL, cerrado_por VARCHAR(80), INDEX (estado))`);
+    await portalPool.query(`CREATE TABLE IF NOT EXISTS promo_borr_items (
+      borr_id INT NOT NULL, vid INT NOT NULL, s TINYINT DEFAULT 0, d DECIMAL(9,5), r VARCHAR(300), c TINYINT DEFAULT 0, e TINYINT DEFAULT 0,
+      n VARCHAR(300), c_maestro TINYINT DEFAULT 0, e_maestro TINYINT DEFAULT 0, por VARCHAR(80), en DATETIME, ver INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (borr_id, vid), INDEX (borr_id, ver))`);
     await portalPool.query(`CREATE TABLE IF NOT EXISTS promo_desc_marca (
       marca VARCHAR(60) PRIMARY KEY, pct DECIMAL(5,2) NOT NULL DEFAULT 0,
       actualizado DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP)`);
@@ -435,7 +453,24 @@ Productos: ${JSON.stringify(lote)}`;
   //  opc.maestro = false (supervisor): sin "a costo", sin confirmar tope, desc. a tiendas el de Reglas.
   async function armarPropuesta(b, opc = { maestro: true }) {
     const marca = marcaDe(b.marca); if (!marca) throw new Error('Elige una marca');
-    if (!opc.maestro) { b = { ...b, a_costo: [], extremo_ok: [], desc_tienda: '' }; }
+    if (!opc.maestro) {
+      // Supervisor: no pone a costo ni pasa el tope por su cuenta. Excepción: repetir un precio a mano o a costo
+      // de la campaña anterior (ya lo decidió el administrador), nunca bajo el costo; igual pasa por su aprobación.
+      let ok = new Set();
+      if (b.base_campana) {
+        const [r] = await portalPool.query(`SELECT vid FROM promo_items WHERE campana_id=? AND estado <> 'omitido'
+          AND (precio_manual IS NOT NULL OR a_costo = 1)`, [Number(b.base_campana)]);
+        ok = new Set(r.map(x => Number(x.vid)));
+      }
+      // En una campaña en preparación compartida: lo que puso el MAESTRO (a costo / tope) se respeta aunque envíe el supervisor
+      let okC = new Set(ok), okE = new Set(ok);
+      if (b.borr_id) {
+        const [r] = await portalPool.query(`SELECT vid, c_maestro, e_maestro FROM promo_borr_items WHERE borr_id=? AND (c_maestro=1 OR e_maestro=1)`, [Number(b.borr_id)]);
+        r.forEach(x => { if (Number(x.c_maestro)) okC.add(Number(x.vid)); if (Number(x.e_maestro)) okE.add(Number(x.vid)); });
+      }
+      const solo = (l, set) => (l || []).map(Number).filter(v => set.has(v));
+      b = { ...b, a_costo: solo(b.a_costo, okC), extremo_ok: solo(b.extremo_ok, okE), desc_tienda: '' };
+    }
     const [dtMap, R] = await Promise.all([descTiendas(), reglas()]);
     const descTienda = b.desc_tienda != null && b.desc_tienda !== '' ? Number(b.desc_tienda) : (dtMap[marca] || 0);
     const f = b.filtros || {};
@@ -514,6 +549,7 @@ Productos: ${JSON.stringify(lote)}`;
           x.en_base = true;
           x.base_desc = Number(p.lista) > 0 ? Math.round((1 - Number(p.precio) / Number(p.lista)) * 1000) / 10 : Number(p.desc_pct);
           x.base_manual = p.precio_manual != null; x.base_a_costo = !!Number(p.a_costo);
+          x.base_precio = Number(p.precio_manual != null ? p.precio_manual : p.precio) || null;
           if (!x.entra) descartados.push({ sku: x.sku, nombre: x.nombre, motivo: x.motivo_txt || x.razon || 'Sin descuento posible' });
         });
         const hay = new Set(items.map(x => Number(x.vid)));
@@ -523,7 +559,10 @@ Productos: ${JSON.stringify(lote)}`;
     }
     // Supervisores sin 'rentabilidad': sin costos (el piso sí, para saber hasta dónde se puede bajar)
     if (opc.sinCostos) items.forEach(x => {
-      x.piso_ref = x.piso; delete x.costo_base; delete x.costo_max;
+      x.piso_ref = x.a_costo ? null : x.piso;
+      x.piso_costo_ref = Number(x.costo_base) > 0 ? arriba(Math.max(Number(x.costo_base), Number(x.costo_max) || 0)) : null;
+      if (!x.piso_ref && x.costo_base > 0) x.piso_ref = arriba(Number(x.costo_base) / (1 - Math.min(90, descTienda) / 100));
+      delete x.costo_base; delete x.costo_max;
       if (x.alerta_costo) x.alerta_costo = 'Costo atípico en un lote: se usó el costo normal.';
       if (x.motivo_txt && /Costo dudoso/.test(x.motivo_txt)) x.motivo_txt = '⚠ Costo dudoso: revisar en el sistema';
     });
@@ -571,7 +610,7 @@ Productos: ${JSON.stringify(lote)}`;
         const p = precioPromo({ lista: it.lista, costo_base: cb ? cb.costo : it.costo_base, costo_max: cb ? cb.costo_max : it.costo_max, oferta_actual: actual },
           { desc_pct: it.desc_pct, desc_tienda: c.desc_tienda, a_costo: !!it.a_costo });
         if (it.precio_manual != null && cb) {                    // precio puesto a mano: se respeta (solo sube al piso)
-          const f = precioFijo(it.lista, cb, c.desc_tienda, !!it.a_costo, it.precio_manual);
+          const f = precioFijo(it.lista, cb, c.desc_tienda, !!it.a_costo, it.precio_manual, !!Number(it.perdida_ok));
           if (!f) { p.precio = null; p.motivo = 'sin_margen'; }
           else { p.precio = f.precio; p.piso = f.piso; p.desc_real = f.desc_real; if (actual != null && Number(actual) > 0 && Number(actual) <= f.precio) p.motivo = 'ya_tiene_oferta'; }
         }
@@ -644,7 +683,7 @@ Productos: ${JSON.stringify(lote)}`;
         // Precio puesto a mano: se mantiene en todos los lotes; solo sube si el nuevo piso lo supera
         const mismo = Math.abs(cb.costo - Number(it.costo_base)) < 0.005 && Math.abs(cb.costo_max - Number(it.costo_max || cb.costo_max)) < 0.005;
         if (!cambioLote && mismo) { if (it.lote_ref == null) await portalPool.query(`UPDATE promo_items SET lote_ref=?, costo_max=? WHERE id=?`, [cb.lote_ref, cb.costo_max, it.id]); continue; }
-        const f = precioFijo(it.lista, cb, c.desc_tienda, aCosto, it.precio_manual);
+        const f = precioFijo(it.lista, cb, c.desc_tienda, aCosto, it.precio_manual, !!Number(it.perdida_ok));
         if (!f) { await devolver(it, 'Sale antes: con el costo de los lotes que quedan ya no hay margen para tu precio', cb); continue; }
         const guardarM = () => portalPool.query(`UPDATE promo_items SET precio=?, piso=?, costo_base=?, costo_max=?, lote_ref=?, desc_pct=?, cambios_lote = cambios_lote + ? WHERE id=?`,
           [f.precio, f.piso, cb.costo, cb.costo_max, cb.lote_ref, f.desc_real, cambioLote ? 1 : 0, it.id]);
@@ -912,19 +951,24 @@ Productos: ${JSON.stringify(lote)}`;
       const quitar = new Set((b.excluir || []).map(Number));
       const filas = p.items.filter(x => x.entra && !quitar.has(x.vid));
       if (!filas.length) return res.status(400).json({ error: 'No hay SKUs para la campaña' });
-      const razones = b.razones || {};
+      const razones = b.razones || {}, notasBase = b.notas_base || {};
+      const baseMap = new Map(p.items.filter(x => x.en_base).map(x => [x.vid, x.base_precio]));
       // Supervisor: queda POR APROBAR (no toca precios hasta que el maestro la apruebe)
       const [r] = await portalPool.query(`INSERT INTO promo_campanas (nombre, marca, inicio, fin, desc_tienda, redondeo, origen, creado_por, nota, estado)
         VALUES (?,?,?,?,?,?,?,?,?,?)`, [String(b.nombre || `Oferta ${p.marca}`).slice(0, 120), p.marca, ini, fin, p.desc_tienda, PASO,
         String(b.origen || p.origen).slice(0, 10), (req.admin && req.admin.usuario) || '', String(b.nota || '').slice(0, 400) || null,
         M ? 'programada' : 'por_aprobar']);
       const cid = r.insertId;
+      if (p.base) await portalPool.query(`UPDATE promo_campanas SET base_id=? WHERE id=?`, [p.base.id, cid]);
       // desc_pct = 95 significa "al piso" (así, si cambia el costo, sigue pegado al piso nuevo)
-      await portalPool.query(`INSERT INTO promo_items (campana_id, vid, sku, nombre, lista, desc_pct, a_costo, razon, costo_base, costo_max, piso, precio, tramo, lote_ref, extremo_ok, alerta_costo, precio_manual) VALUES ?`,
+      await portalPool.query(`INSERT INTO promo_items (campana_id, vid, sku, nombre, lista, desc_pct, a_costo, razon, costo_base, costo_max, piso, precio, tramo, lote_ref, extremo_ok, alerta_costo, precio_manual, precio_base, base_nota) VALUES ?`,
         [filas.map(x => [cid, x.vid, x.sku, x.nombre.slice(0, 300), x.lista, x.desc_max != null && x.desc_pct >= x.desc_max - 0.05 ? 95 : x.desc_pct,
           x.a_costo ? 1 : 0, String(razones[x.vid] || x.razon || '').slice(0, 300), x.costo_base, x.costo_max, x.piso, x.precio,
           String(x.tramo || '').slice(0, 80), x.lote_ref, x.extremo_ok ? 1 : 0, String(x.alerta_costo || '').slice(0, 400) || null,
-          /^Manual/.test(String(razones[x.vid] || '')) && !x.a_costo ? x.precio : null])]);
+          /^Manual/.test(String(razones[x.vid] || '')) && (!x.a_costo || x.desc_pct < 94.9) ? x.precio : null,
+          baseMap.get(x.vid) || null, String(notasBase[x.vid] || '').slice(0, 300) || null])]);
+      if (b.borr_id) await portalPool.query(`UPDATE promo_borr SET estado='enviada', campana_id=?, cerrado_por=?, actualizado=NOW() WHERE id=?`,
+        [cid, (req.admin && req.admin.usuario) || '', Number(b.borr_id)]).catch(() => {});
       let aplicado = null;
       if (!M) return res.json({ ok: true, id: cid, items: filas.length, por_aprobar: true });
       if (ini.getTime() <= Date.now() && erpWritePool) {
@@ -996,9 +1040,22 @@ Productos: ${JSON.stringify(lote)}`;
       if (!(nuevo > 0)) return res.status(400).json({ error: 'Escribe un precio válido' });
       if (nuevo >= lista) return res.status(400).json({ error: `Con S/ ${nuevo} ya no hay descuento (lista S/ ${lista}). Para sacarlo de la oferta usa "Quitar".` });
       if (Math.abs(nuevo - actual) < 0.005) return res.json({ ok: true, precio: nuevo, sin_cambio: true });
+      let aCostoPiso = null, perdida = false;
       if (nuevo < actual) {
         if (!esMaestro(req)) return res.status(403).json({ error: 'Solo el administrador puede bajar un precio de oferta. Puedes subirlo o quitar el SKU.' });
-        if (it.piso != null && nuevo < Number(it.piso)) return res.status(400).json({ error: `No puede bajar del piso S/ ${Number(it.piso)} (costo ÷ desc. a tiendas)` });
+        if (it.piso != null && nuevo < Number(it.piso)) {
+          // Bajo el piso solo se puede A COSTO (sin margen al vender a tiendas): piso = el costo más caro de los 2 lotes
+          const pisoCosto = Number(it.costo_base) > 0 ? arriba(Math.max(Number(it.costo_base), Number(it.costo_max) || 0)) : null;
+          if (pisoCosto && nuevo < pisoCosto) {
+            // Bajo el costo = A PÉRDIDA: solo el maestro y confirmándolo
+            if (!(req.body && req.body.confirmar_perdida))
+              return res.status(409).json({ error: `S/ ${nuevo} está POR DEBAJO DEL COSTO (S/ ${pisoCosto}, el más caro de los 2 lotes ÷ 0.9): se vendería A PÉRDIDA.`, requiere_perdida: true });
+            perdida = true;
+          } else if (!pisoCosto) return res.status(400).json({ error: `No puede bajar del piso S/ ${Number(it.piso)} (sin costo de lote)` });
+          if (!perdida && !Number(it.a_costo) && !(req.body && req.body.confirmar_costo))
+            return res.status(409).json({ error: `S/ ${nuevo} queda bajo el piso (S/ ${Number(it.piso)}): solo se puede poniéndolo A COSTO (sin margen al vender a tiendas; mínimo S/ ${pisoCosto}).`, requiere_costo: true });
+          aCostoPiso = perdida ? nuevo : pisoCosto;
+        }
         const d = (1 - nuevo / lista) * 100;
         if (d > TOPE_SEGURIDAD && !Number(it.extremo_ok) && !(req.body && req.body.confirmar_tope))
           return res.status(409).json({ error: `−${Math.round(d * 10) / 10} % supera el tope de seguridad (${TOPE_SEGURIDAD} %). Confírmalo.`, requiere_confirmar: true });
@@ -1009,6 +1066,9 @@ Productos: ${JSON.stringify(lote)}`;
       }
       await portalPool.query(`UPDATE promo_items SET precio=?, precio_manual=?, desc_pct=?, extremo_ok = GREATEST(extremo_ok, ?) WHERE id=?`,
         [nuevo, nuevo, desc, req.body && req.body.confirmar_tope ? 1 : 0, it.id]);
+      if (aCostoPiso) await portalPool.query(`UPDATE promo_items SET a_costo=1, piso=?, perdida_ok=? WHERE id=?`, [aCostoPiso, perdida ? 1 : 0, it.id]);
+      else if (nuevo > actual && Number(it.perdida_ok) && Number(it.costo_base) > 0 && nuevo >= arriba(Math.max(Number(it.costo_base), Number(it.costo_max) || 0)))
+        await portalPool.query(`UPDATE promo_items SET perdida_ok=0 WHERE id=?`, [it.id]);   // ya no está bajo el costo
       await log(c.id, it.vid, nuevo > actual ? 'subir' : 'bajar', actual, nuevo, 'Por ' + ((req.admin && req.admin.usuario) || '—'));
       cacheOfertas = null;
       res.json({ ok: true, precio: nuevo });
@@ -1021,6 +1081,84 @@ Productos: ${JSON.stringify(lote)}`;
       if (!erpWritePool) return res.status(400).json({ error: 'Falta ERP_ESCRITURA_URL para escribir en el sistema' });
       await portalPool.query(`UPDATE promo_campanas SET inicio = LEAST(inicio, NOW()) WHERE id=?`, [c.id]);
       res.json(await aplicarCampana(c));
+    } catch (e) { err(res, e); }
+  });
+  // ── Campañas en preparación (compartidas, autoguardado) ──
+  const quien = req => (req.admin && req.admin.usuario) || '';
+  const presentes = new Map();                                     // borr_id → Map(usuario → {t, rol})
+  const marcarPresente = (id, req) => {
+    let m = presentes.get(id); if (!m) presentes.set(id, m = new Map());
+    m.set(quien(req), { t: Date.now(), rol: esMaestro(req) ? 'maestro' : 'supervisor' });
+  };
+  const quienesEstan = id => {
+    const m = presentes.get(id); if (!m) return [];
+    const out = []; m.forEach((v, u) => { if (Date.now() - v.t < 20e3) out.push({ usuario: u, rol: v.rol }); else m.delete(u); });
+    return out;
+  };
+  async function borr(id) {
+    const [[b]] = await portalPool.query(`SELECT * FROM promo_borr WHERE id=?`, [Number(id)]);
+    if (!b) { const e = new Error('Campaña en preparación no encontrada'); e.status = 404; throw e; }
+    return b;
+  }
+  const subirVer = async id => (await portalPool.query(`UPDATE promo_borr SET ver = LAST_INSERT_ID(ver + 1), actualizado=NOW() WHERE id=?`, [id]))[0].insertId;
+  app.get('/api/promo-borr', ...ver, async (req, res) => {
+    try {
+      const [bs] = await portalPool.query(`SELECT b.id, b.marca, b.nombre, b.creado_por, b.creado_en, b.actualizado,
+          (SELECT COUNT(*) FROM promo_borr_items i WHERE i.borr_id=b.id AND i.s=1) n_sel
+        FROM promo_borr b WHERE b.estado='abierta' ORDER BY b.actualizado DESC LIMIT 50`);
+      res.json({ borradores: bs.map(b => ({ ...b, editando: quienesEstan(b.id) })) });
+    } catch (e) { err(res, e); }
+  });
+  app.post('/api/promo-borr', ...ver, async (req, res) => {
+    try {
+      const b = req.body || {}, marca = marcaDe(b.marca); if (!marca) return res.status(400).json({ error: 'Elige una marca' });
+      const form = JSON.stringify(b.form || {});
+      const [r] = await portalPool.query(`INSERT INTO promo_borr (marca, nombre, form, form_ver, origen, creado_por, ver) VALUES (?,?,?,1,?,?,1)`,
+        [marca, String((b.form || {})['c-nombre'] || '').slice(0, 120), form, String(b.origen || '').slice(0, 10), quien(req)]);
+      marcarPresente(r.insertId, req);
+      res.json({ id: r.insertId, ver: 1 });
+    } catch (e) { err(res, e); }
+  });
+  // Cambios desde la versión "desde" (cada navegador pregunta cada pocos segundos)
+  app.get('/api/promo-borr/:id', ...ver, async (req, res) => {
+    try {
+      const b = await borr(req.params.id), desde = Number(req.query.desde) || 0;
+      if (b.estado !== 'abierta') return res.json({ cerrada: { estado: b.estado, campana_id: b.campana_id, por: b.cerrado_por } });
+      marcarPresente(b.id, req);
+      const [items] = await portalPool.query(`SELECT vid, s, d, r, c, e, n, por, en, ver FROM promo_borr_items WHERE borr_id=? AND ver > ?`, [b.id, desde]);
+      res.json({ borr: { id: b.id, marca: b.marca, nombre: b.nombre, creado_por: b.creado_por, ver: b.ver, origen: b.origen,
+        form_ver: b.form_ver, form: desde < b.form_ver ? JSON.parse(b.form || '{}') : null }, items, editando: quienesEstan(b.id) });
+    } catch (e) { err(res, e); }
+  });
+  // Guardar cambios: solo los SKUs que cambió este usuario (y el formulario si cambió)
+  app.put('/api/promo-borr/:id', ...ver, async (req, res) => {
+    try {
+      const b = await borr(req.params.id), body = req.body || {}, M = esMaestro(req) ? 1 : 0;
+      if (b.estado !== 'abierta') return res.status(409).json({ error: b.estado === 'enviada' ? `Ya fue enviada (campaña #${b.campana_id}) por ${b.cerrado_por}` : 'Fue descartada', cerrada: true });
+      marcarPresente(b.id, req);
+      const v = await subirVer(b.id);
+      if (body.form) await portalPool.query(`UPDATE promo_borr SET form=?, form_ver=?, nombre=?, origen=COALESCE(?, origen) WHERE id=?`,
+        [JSON.stringify(body.form), v, String(body.form['c-nombre'] || '').slice(0, 120), body.origen ? String(body.origen).slice(0, 10) : null, b.id]);
+      const ent = Object.entries(body.items || {}).slice(0, 5000);
+      if (ent.length) {
+        const u = quien(req);
+        // c_maestro / e_maestro: quedan en 1 si el maestro lo puso a costo / sobre el tope (y se mantienen mientras siga así)
+        await portalPool.query(`INSERT INTO promo_borr_items (borr_id, vid, s, d, r, c, e, n, c_maestro, e_maestro, por, en, ver) VALUES ?
+          ON DUPLICATE KEY UPDATE c_maestro = IF(VALUES(c)=1, IF(c=1, c_maestro OR VALUES(c_maestro), VALUES(c_maestro)), 0),
+            e_maestro = IF(VALUES(e)=1, IF(e=1, e_maestro OR VALUES(e_maestro), VALUES(e_maestro)), 0),
+            s=VALUES(s), d=VALUES(d), r=VALUES(r), c=VALUES(c), e=VALUES(e), n=VALUES(n), por=VALUES(por), en=VALUES(en), ver=VALUES(ver)`,
+          [ent.map(([vid, g]) => [b.id, Number(vid), g.s ? 1 : 0, Number(g.d) || 0, String(g.r || '').slice(0, 300), g.c ? 1 : 0, g.e ? 1 : 0,
+            String(g.n || '').slice(0, 300) || null, g.c ? M : 0, g.e ? M : 0, u, new Date(), v])]);
+      }
+      res.json({ ok: true, ver: v });
+    } catch (e) { err(res, e); }
+  });
+  app.delete('/api/promo-borr/:id', ...ver, async (req, res) => {
+    try {
+      const b = await borr(req.params.id);
+      if (!esMaestro(req) && b.creado_por !== quien(req)) return res.status(403).json({ error: 'Solo quien la empezó o el administrador puede descartarla' });
+      await portalPool.query(`UPDATE promo_borr SET estado='descartada', cerrado_por=?, actualizado=NOW() WHERE id=? AND estado='abierta'`, [quien(req), b.id]);
+      res.json({ ok: true });
     } catch (e) { err(res, e); }
   });
   // SKUs de una campaña (para reutilizarla como base de una nueva)

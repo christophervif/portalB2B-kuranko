@@ -183,6 +183,16 @@ module.exports = function registrarAsistencia({
       try { await portalPool.query(`ALTER TABLE ${t} ADD COLUMN horario_json TEXT NULL`); } catch (e) { /* ya existe */ }
     // Feriados (se precargan los nacionales una sola vez; luego los maneja el administrador)
     await portalPool.query(`
+      CREATE TABLE IF NOT EXISTS asist_ajustes (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        usuario VARCHAR(80) NOT NULL,
+        fecha DATE NOT NULL,
+        minutos INT NOT NULL,
+        nota VARCHAR(300) NULL,
+        creado_por VARCHAR(80) NULL,
+        KEY ix_usu (usuario)
+      )`);
+    await portalPool.query(`
       CREATE TABLE IF NOT EXISTS asist_justificaciones (
         id INT AUTO_INCREMENT PRIMARY KEY,
         usuario VARCHAR(80) NOT NULL,
@@ -329,17 +339,37 @@ module.exports = function registrarAsistencia({
     const ferSab = await feriadosEntre(sumarDias(lunes, 5), sumarDias(lunes, 5));
     const out = {};
     r.totales.forEach(t => { out[t.usuario] = { usuario: t.usuario, nombre: t.nombre, semana: 0, mes: 0, dias_semana: 0 }; });
-    // Saldo con que cerró el mes anterior (solo informativo: el saldo se reinicia cada mes)
-    const mesAntIni = sumarDias(mes1, -1).slice(0, 8) + '01', mesAntFin = sumarDias(mes1, -1);
-    const ra = await construirResumen(mesAntIni, mesAntFin, { usuario, conActividad: false });
-    const ant = {}; ra.totales.forEach(t => { ant[t.usuario] = t; });
+    // Deuda acumulada: saldo de cada mes desde que empezó el control (máx. 12 meses) + ajustes ("saldar")
+    const mesAntIni = sumarDias(mes1, -1).slice(0, 8) + '01';
+    const [[mc]] = await portalPool.query(
+      `SELECT DATE_FORMAT(MIN(creado),'%Y-%m-%d') AS c FROM asist_personal WHERE controlar=1 ${usuario ? 'AND usuario=?' : ''}`, usuario ? [usuario] : []);
+    let ini = (mc && mc.c) || mesAntIni;
+    const tope = sumarDias(mes1, -366).slice(0, 8) + '01';
+    if (ini < tope) ini = tope;
+    if (ini > mesAntIni) ini = mesAntIni;
+    const ra = ini < mes1 ? await construirResumen(ini, sumarDias(mes1, -1), { usuario, conActividad: false }) : { filas: [], totales: [] };
+    const porMes = {};
+    ra.filas.forEach(f => { if (f.saldo == null) return; const k = f.usuario + '|' + f.fecha.slice(0, 7); porMes[k] = (porMes[k] || 0) + f.saldo; });
+    const [aj] = await portalPool.query(
+      `SELECT usuario, SUM(minutos) AS m, MAX(DATE_FORMAT(fecha,'%Y-%m-%d')) AS ult FROM asist_ajustes ${usuario ? 'WHERE usuario=?' : ''} GROUP BY usuario`, usuario ? [usuario] : []);
+    const ajDe = {}; aj.forEach(x => { ajDe[x.usuario] = { m: Number(x.m) || 0, ult: x.ult }; });
+    const ant = {}; ra.totales.forEach(t => { ant[t.usuario] = { saldo: porMes[t.usuario + '|' + mesAntIni.slice(0, 7)] ?? null }; });
     r.filas.forEach(f => {
       if (f.saldo == null) return;
       const o = out[f.usuario]; if (!o) return;
       if (f.fecha >= lunes) { o.semana += f.saldo; o.dias_semana++; if (f.dia !== 6) o.semana_lv = (o.semana_lv || 0) + f.saldo; }
       if (f.fecha >= mes1) o.mes += f.saldo;
     });
-    Object.values(out).forEach(o => { const a = ant[o.usuario]; o.mes_anterior = a ? a.saldo : null; o.mes_anterior_nombre = mesAntIni.slice(0, 7); });
+    Object.values(out).forEach(o => {
+      const a = ant[o.usuario]; o.mes_anterior = a ? a.saldo : null; o.mes_anterior_nombre = mesAntIni.slice(0, 7);
+      // Meses con saldo (los anteriores + el actual) y total
+      o.meses = Object.keys(porMes).filter(k => k.startsWith(o.usuario + '|')).sort().map(k => ({ mes: k.split('|')[1], saldo: porMes[k] }))
+        .filter(x => x.saldo !== 0);
+      if (o.mes) o.meses.push({ mes: mes1.slice(0, 7), saldo: o.mes, en_curso: true });
+      o.ajustes = ajDe[o.usuario] ? ajDe[o.usuario].m : 0;
+      o.ajuste_ult = ajDe[o.usuario] ? ajDe[o.usuario].ult : null;
+      o.total = o.meses.reduce((x, m) => x + m.saldo, 0) + o.ajustes;
+    });
     // Sábado de esta semana: a qué hora debería salir para cuadrar la semana
     const sab = sumarDias(lunes, 5);
     for (const t of r.totales) {
@@ -1231,6 +1261,30 @@ module.exports = function registrarAsistencia({
 
   app.post('/api/asistencia/admin/sedes/eliminar', authAdmin, mAsis, async (req, res) => {
     try { await asegurarTablas(); await portalPool.query(`DELETE FROM asist_sedes WHERE id=?`, [Number((req.body || {}).id) || 0]); res.json({ ok: true }); }
+    catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ── Ajustes del saldo acumulado (p. ej. "ya lo compensó" o "se le descontó") ──
+  app.post('/api/asistencia/admin/ajustes', authAdmin, mAsis, async (req, res) => {
+    try {
+      await asegurarTablas();
+      const { usuario, minutos, nota } = req.body || {};
+      const m = Math.round(Number(minutos));
+      if (!usuario || !isFinite(m) || m === 0 || Math.abs(m) > 100000) return res.status(400).json({ error: 'Datos inválidos' });
+      await portalPool.query(`INSERT INTO asist_ajustes (usuario, fecha, minutos, nota, creado_por) VALUES (?,?,?,?,?)`,
+        [usuario, fechaLimaDe(new Date()), m, recortar(nota, 300) || null, quien(req)]);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.get('/api/asistencia/admin/ajustes', authAdmin, mAsis, async (req, res) => {
+    try {
+      await asegurarTablas();
+      const [r] = await portalPool.query(`SELECT id, usuario, DATE_FORMAT(fecha,'%Y-%m-%d') AS fecha, minutos, nota, creado_por FROM asist_ajustes WHERE usuario=? ORDER BY id DESC`, [recortar(req.query.usuario, 80)]);
+      res.json(r);
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/asistencia/admin/ajustes/eliminar', authAdmin, mAsis, async (req, res) => {
+    try { await asegurarTablas(); await portalPool.query(`DELETE FROM asist_ajustes WHERE id=?`, [Number((req.body || {}).id) || 0]); res.json({ ok: true }); }
     catch (e) { res.status(500).json({ error: e.message }); }
   });
 

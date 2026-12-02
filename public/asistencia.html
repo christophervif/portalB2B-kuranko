@@ -127,6 +127,26 @@ tr:hover td{background:var(--hover)}
 .hist li.t-marca .tx{font-weight:600;color:var(--white)}
 .hist a,.obs a,#mapa-nota a{color:var(--accent)}
 #mapa-dia{height:300px;border-radius:12px;margin-top:10px;border:1px solid var(--border);display:none}
+/* Resumen mensual */
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.seg button{background:var(--surface3);border:none;color:var(--text2);padding:8px 12px;font-size:12.5px;cursor:pointer;font-weight:600}
+.seg button.on{background:var(--accent);color:var(--accent-text)}
+.mes-card{border:1px solid var(--border);border-radius:16px;padding:14px 16px;margin-bottom:14px;background:var(--surface2)}
+.mes-card .cab{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px}
+.mes-card .nom{font-size:16px;font-weight:700;color:var(--white)}
+.resultado-mes{font-size:20px;font-weight:800}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:9px 11px}
+.kpi .v{font-size:17px;font-weight:700;color:var(--white);font-variant-numeric:tabular-nums}
+.kpi .l{font-size:11px;color:var(--muted2);margin-top:2px}
+.tabla-mes td,.tabla-mes th{padding:6px 8px;font-size:12.5px}
+.tabla-mes tbody tr{cursor:pointer}
+.tabla-mes tfoot td{font-weight:700;color:var(--white);border-top:2px solid var(--border);border-bottom:none}
+.tabla-mes tr.f-falta td{color:var(--fg-r)}
+.tabla-mes tr.f-gris td{color:var(--muted)}
+details.dxd>summary{cursor:pointer;font-weight:600;color:var(--white);font-size:14px;list-style:none}
+details.dxd>summary::before{content:'▸ ';color:var(--muted)}
+details.dxd[open]>summary::before{content:'▾ '}
 </style>
 </head>
 <body>
@@ -170,28 +190,33 @@ tr:hover td{background:var(--hover)}
     <div id="rep-aviso"></div>
     <div class="card">
       <div class="fila">
-        <label class="f">Desde<input type="date" id="rep-desde"></label>
-        <label class="f">Hasta<input type="date" id="rep-hasta"></label>
-        <label class="f">Trabajador<select id="rep-usuario"><option value="">Todos</option></select></label>
+        <div class="seg"><button id="modo-mes" class="on" onclick="modoReporte('mes')">Por mes</button><button id="modo-fechas" onclick="modoReporte('fechas')">Por fechas</button></div>
+        <label class="f" id="f-mes">Mes<input type="month" id="rep-mes" onchange="cargarReporte()"></label>
+        <label class="f" id="f-desde" style="display:none">Desde<input type="date" id="rep-desde"></label>
+        <label class="f" id="f-hasta" style="display:none">Hasta<input type="date" id="rep-hasta"></label>
+        <label class="f">Trabajador<select id="rep-usuario" onchange="cargarReporte()"><option value="">Todos</option></select></label>
         <button class="btn" onclick="cargarReporte()">Ver</button>
         <button class="btn btn-sec" onclick="descargarExcel()">⬇ Excel</button>
         <button class="btn btn-sec" onclick="abrirManual()">+ Marca manual</button>
       </div>
     </div>
+    <div class="card">
+      <h3 id="rep-titulo">Resumen del mes</h3>
+      <div class="desc">Todo sumado: horas que trabajó contra las que le tocaban según su horario. <span class="neg">Debe</span> = trabajó menos · <span class="pos">A favor</span> = trabajó más. Las faltas se muestran aparte. Toca un día de la tabla para ver su historial.</div>
+      <div id="rep-mes-res" style="margin-top:12px"></div>
+    </div>
     <div class="card" id="rep-saldos-card">
-      <h3>Saldo de horas</h3>
-      <div class="desc">Trabajado menos lo esperado según su horario. <span class="neg">−</span> = debe horas · <span class="pos">+</span> = tiene horas a favor. Las faltas no se descuentan aquí (se ven aparte).</div>
+      <h3>Esta semana</h3>
+      <div class="desc">Saldo de la semana en curso y a qué hora debería salir el sábado para cuadrarla.</div>
       <div class="saldos" id="rep-saldos"></div>
     </div>
     <div class="card">
-      <h3>Resumen por trabajador</h3>
-      <div class="tabla-wrap"><table><thead><tr><th>Trabajador</th><th class="num">Asistió</th><th class="num">Faltas</th><th class="num">Tardanzas</th><th class="num">Min. tarde</th><th class="num">Sin salida</th><th class="num">Horas</th><th class="num">Observadas</th><th class="num">Fuera del local</th><th class="num">Saldo</th></tr></thead><tbody id="rep-tot"></tbody></table></div>
-    </div>
-    <div class="card">
-      <h3>Día por día</h3>
-      <div class="desc">Cada barra es la jornada de ese día. Pulsa <b>Ver historial</b> para ver, hora por hora, qué hizo y dónde estuvo.</div>
-      <div class="leyenda"><span><i class="c-local"></i>En el local</span><span><i class="c-fuera"></i>Fuera del local</span><span><i class="c-incierto"></i>Salió y no avisó el regreso</span><span><i class="c-sin"></i>Celular sin señal</span><span><i class="c-desc"></i>En jornada (sin datos de ubicación)</span><span><i class="c-sis"></i>Trabajando en el sistema</span><span><i style="border:1.5px dashed var(--muted);background:none"></i>Su horario</span></div>
-      <div id="rep-det"></div>
+      <details class="dxd" id="dxd">
+        <summary>Día por día con barras y ubicación</summary>
+        <div class="desc" style="margin-top:8px">Cada barra es la jornada de ese día. Pulsa <b>Ver historial</b> para ver, hora por hora, qué hizo y dónde estuvo.</div>
+        <div class="leyenda"><span><i class="c-local"></i>En el local</span><span><i class="c-fuera"></i>Fuera del local</span><span><i class="c-incierto"></i>Salió y no avisó el regreso</span><span><i class="c-sin"></i>Celular sin señal</span><span><i class="c-desc"></i>En jornada (sin datos de ubicación)</span><span><i class="c-sis"></i>Trabajando en el sistema</span><span><i style="border:1.5px dashed var(--muted);background:none"></i>Su horario</span></div>
+        <div id="rep-det"></div>
+      </details>
     </div>
   </div>
 
@@ -501,6 +526,7 @@ $('mi-mes').onchange=cargarMisMarcas;
 async function iniciarReporte(){
   const h=hoyLima();
   $('rep-desde').value=sumarDias(h,-6);$('rep-hasta').value=h;
+  $('rep-mes').value=h.slice(0,7);
   await asegurarPersonal();
   $('rep-usuario').innerHTML='<option value="">Todos</option>'+PERSONAL.filter(p=>p.controlar).map(p=>'<option value="'+esc(p.usuario)+'">'+esc(p.nombre||p.usuario)+'</option>').join('');
   cargarReporte();
@@ -509,7 +535,22 @@ async function asegurarPersonal(forzar){
   if(PERSONAL.length&&!forzar)return;
   try{PERSONAL=await api('/api/asistencia/admin/personal');}catch(e){toast(e.message,true);}
 }
-function qsRango(){return 'desde='+$('rep-desde').value+'&hasta='+$('rep-hasta').value;}
+let MODO_REP='mes';
+function modoReporte(m){
+  MODO_REP=m;$('modo-mes').classList.toggle('on',m==='mes');$('modo-fechas').classList.toggle('on',m==='fechas');
+  $('f-mes').style.display=m==='mes'?'':'none';$('f-desde').style.display=$('f-hasta').style.display=m==='mes'?'none':'';
+  cargarReporte();
+}
+function rangoMes(){
+  const m=$('rep-mes').value||hoyLima().slice(0,7);
+  const ini=m+'-01';let fin=sumarDias(sumarDias(ini,32).slice(0,7)+'-01',-1);
+  if(fin>hoyLima())fin=hoyLima();
+  return [ini,fin];
+}
+function qsRango(){
+  if(MODO_REP==='mes'){const [a,b]=rangoMes();return 'desde='+a+'&hasta='+b;}
+  return 'desde='+$('rep-desde').value+'&hasta='+$('rep-hasta').value;
+}
 async function cargarReporte(){
   $('rep-det').innerHTML='<div class="vacio">Cargando…</div>';
   try{
@@ -521,11 +562,51 @@ async function cargarReporte(){
       (x.mes_anterior!=null?'<div class="lin"><span>Cerró '+MESES[+x.mes_anterior_nombre.slice(5)-1]+' con</span>'+sgn(x.mes_anterior)+'</div>':'')+
       (x.sabado?'<div class="lin"><span>Sábado '+x.sabado.fecha.slice(8)+'/'+x.sabado.fecha.slice(5,7)+'</span><span>sale <b>'+x.sabado.salida_sugerida+'</b>'+(x.sabado.salida_sugerida!==x.sabado.salida_base?' <span class="sub">(normal '+x.sabado.salida_base+')</span>':'')+'</span></div>':'')+
       '</div>').join('')||'<div class="vacio">Sin datos</div>';
-    $('rep-tot').innerHTML=d.totales.map(t=>'<tr><td><b>'+esc(t.nombre)+'</b></td><td class="num">'+t.asistidos+' / '+t.dias_lab+'</td><td class="num">'+(t.faltas?'<span class="chip bad">'+t.faltas+'</span>':'0')+'</td><td class="num">'+(t.tardanzas?'<span class="chip warn">'+t.tardanzas+'</span>':'0')+(t.compensadas?'<div class="sub">'+t.compensadas+' compensada'+(t.compensadas>1?'s':'')+'</div>':'')+'</td><td class="num">'+t.min_tardanza+'</td><td class="num">'+t.sin_salida+'</td><td class="num">'+hhmm(t.min_trabajados)+'</td><td class="num">'+t.observadas+'</td><td class="num">'+(t.salidas?'<span class="chip warn">'+t.salidas+' · '+hhmm(t.min_fuera)+'</span>':'<span class="sub">—</span>')+'</td><td class="num">'+sgn(t.saldo)+'</td></tr>').join('')||'<tr><td colspan="10" class="vacio">No hay personal controlado</td></tr>';
+    pintarMes(d);
     FILAS=d.filas;
     $('rep-det').innerHTML=d.filas.map((f,i)=>tarjetaDia(f,i)).join('')||'<div class="vacio">Sin datos en el rango</div>';
   }catch(e){$('rep-det').innerHTML='<div class="vacio">'+esc(e.message)+'</div>';}
 }
+// ── Resumen del mes (o del rango) con totales ──
+const hm=m=>m==null?'—':(m<0?'−':'')+Math.floor(Math.abs(m)/60)+':'+String(Math.abs(m)%60).padStart(2,'0');
+const durLargo=m=>{m=Math.abs(m);const h=Math.floor(m/60),mi=m%60;return (h?h+' h':'')+(h&&mi?' ':'')+(mi||!h?mi+' min':'');};
+function pintarMes(d){
+  const nombreRango=MODO_REP==='mes'?(()=>{const m=$('rep-mes').value||hoyLima().slice(0,7);return MESES[+m.slice(5)-1]+' '+m.slice(0,4);})():(d.desde.split('-').reverse().join('/')+' al '+d.hasta.split('-').reverse().join('/'));
+  $('rep-titulo').textContent=MODO_REP==='mes'?'Resumen de '+nombreRango:'Resumen del '+nombreRango;
+  const filasDe=u=>d.filas.map((f,i)=>({f,i})).filter(x=>x.f.usuario===u).sort((a,b)=>a.f.fecha<b.f.fecha?-1:1);
+  $('rep-mes-res').innerHTML=d.totales.map(t=>{
+    const res=t.saldo<0?'<span class="resultado-mes neg">Debe '+durLargo(t.saldo)+'</span>':t.saldo>0?'<span class="resultado-mes pos">A favor '+durLargo(t.saldo)+'</span>':'<span class="resultado-mes">Sin deuda ni horas a favor</span>';
+    const kp=[
+      [t.dias_trab+' de '+t.dias_lab,'días trabajados / laborables'],
+      [hm(t.min_trabajados),'horas trabajadas'],
+      [hm(t.min_esperado),'horas que le tocaban (días trabajados)'],
+      [hm(t.saldo).replace(/^(?!−)/,t.saldo>0?'+':''),'diferencia'],
+      [t.faltas+(t.faltas?' ('+hm(t.min_falta)+' h)':''),'faltas'],
+      [t.tardanzas+(t.min_tardanza?' · '+t.min_tardanza+' min':''),'tardanzas'+(t.compensadas?' ('+t.compensadas+' compensadas aparte)':'')],
+      [String(t.sin_salida),'días sin marcar salida'],
+      [t.salidas?t.salidas+' · '+hm(t.min_fuera):'0','salidas del local · tiempo fuera']
+    ];
+    const filas=filasDe(t.usuario);
+    let tot={trab:0,esp:0,sal:0,tarde:0,fuera:0};
+    const cuerpo=filas.map(({f,i})=>{
+      if(f.saldo!=null){tot.trab+=f.min_trabajados;tot.esp+=f.min_esperado;tot.sal+=f.saldo;}
+      if(f.min_tardanza&&!f.tardanza_compensada)tot.tarde+=f.min_tardanza;
+      if(f.min_fuera)tot.fuera+=f.min_fuera;
+      const cls=f.estado==='falta'?'f-falta':(f.estado==='feriado'||!f.laborable&&!f.entrada)?'f-gris':'';
+      return '<tr class="'+cls+'" onclick="verDia('+i+')" title="Ver historial del día"><td>'+DIAS[f.dia]+' '+f.fecha.slice(8)+'</td><td>'+(f.entrada||'—')+'</td><td>'+(f.salida||'—')+'</td>'+
+        '<td class="num">'+(f.min_trabajados!=null?hm(f.min_trabajados):'—')+'</td><td class="num">'+(f.min_esperado?hm(f.min_esperado):'—')+'</td>'+
+        '<td class="num">'+sgn(f.saldo)+'</td><td class="num">'+(f.min_tardanza?(f.tardanza_compensada?'<span class="sub">'+f.min_tardanza+' (comp.)</span>':f.min_tardanza):'')+'</td>'+
+        '<td class="num">'+(f.min_fuera?hm(f.min_fuera):'')+'</td><td>'+(f.feriado?'<span class="chip neu">'+esc(f.feriado)+'</span>':chipEstado(f.estado))+'</td></tr>';
+    }).join('');
+    return '<div class="mes-card"><div class="cab"><span class="nom">'+esc(t.nombre)+'</span>'+res+'</div>'+
+      '<div class="kpis">'+kp.map(k=>'<div class="kpi"><div class="v">'+k[0]+'</div><div class="l">'+k[1]+'</div></div>').join('')+'</div>'+
+      (t.sin_salida?'<div class="obs pend" style="margin-top:8px">⚠ '+t.sin_salida+' día(s) sin salida no entran en la suma: corrígelos con "+ Marca manual" para que cuenten.</div>':'')+
+      '<div class="tabla-wrap" style="margin-top:10px"><table class="tabla-mes"><thead><tr><th>Día</th><th>Entrada</th><th>Salida</th><th class="num">Trabajó</th><th class="num">Le tocaba</th><th class="num">Diferencia</th><th class="num">Min. tarde</th><th class="num">Fuera</th><th>Estado</th></tr></thead><tbody>'+
+      (cuerpo||'<tr><td colspan="9" class="vacio">Sin días</td></tr>')+'</tbody>'+
+      '<tfoot><tr><td colspan="3">TOTAL</td><td class="num">'+hm(tot.trab)+'</td><td class="num">'+hm(tot.esp)+'</td><td class="num">'+sgn(tot.sal)+'</td><td class="num">'+(tot.tarde||'')+'</td><td class="num">'+(tot.fuera?hm(tot.fuera):'')+'</td><td></td></tr></tfoot></table></div></div>';
+  }).join('')||'<div class="vacio">No hay personal controlado</div>';
+}
+
 // ── Día por día: frases claras + barra de la jornada ──
 let FILAS=[];
 const aM=h=>{if(!h)return null;const[a,b]=h.split(':').map(Number);return a*60+b;};

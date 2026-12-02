@@ -181,10 +181,11 @@ code{font-size:11px}
     <h3>Crear campaña de oferta</h3>
     <div class="desc">Elige la marca y las fechas. El precio de oferta nunca baja del <b>piso</b>: costo con IGV de los 2 lotes más antiguos ÷ (1 − descuento que das a tiendas en esa marca), redondeado hacia arriba a S/ <span class="paso">5</span>. Al terminar la campaña cada SKU vuelve a la oferta que tenía antes (vacía o con valor).</div>
     <div id="cr-aviso"></div>
+    <div id="cr-borrador"></div>
     <div class="fila">
       <label class="campo" title="Toma los SKUs de una campaña anterior y los recalcula con el stock, costos y reglas de HOY">Basar en campaña anterior<select id="c-base" onchange="crBase()" style="max-width:280px"><option value="">— ninguna (desde cero) —</option></select></label>
       <label class="chk" id="c-base-solo-l" style="display:none"><input type="checkbox" id="c-base-solo" checked onchange="crPintar()"> Solo SKUs de esa campaña</label>
-      <button class="btn btn-sec" id="btn-base-pct" style="display:none" onclick="crUsarPctBase()" title="Pone a cada SKU el % que tuvo en la campaña anterior (respetando el piso de hoy)">Usar los % de la campaña anterior</button>
+      <button class="btn btn-sec" id="btn-base-pct" style="display:none" onclick="crUsarPctBase()" title="Pone a TODOS los SKUs el precio que tuvieron en la campaña anterior (los puestos a mano ya vienen así). Nunca baja del piso de hoy.">Usar los precios de la campaña anterior</button>
     </div>
     <div class="fila">
       <label class="campo">Marca<select id="c-marca" onchange="crMarca()"><option value="">— elige —</option></select></label>
@@ -214,6 +215,7 @@ code{font-size:11px}
       <button class="btn btn-sec" id="btn-costo" style="display:none" onclick="crConfirmarCosto()"></button>
       <button class="btn btn-sec" onclick="crExcel()">Excel (SKU · nombre · PVP · oferta)</button>
       <button class="btn" id="btn-guardar" onclick="crGuardar()">Guardar campaña</button>
+      <span class="sub" id="cr-guardado" title="Se guarda sola y la pueden trabajar varios a la vez: si se cierra la página o se va la luz, se abre desde “Campañas en preparación”"></span>
     </div>
     <div class="desc" id="cr-conteo" style="margin-top:8px"></div>
     <div class="tabla-wrap"><table id="tbl-crear"></table></div>
@@ -225,7 +227,9 @@ code{font-size:11px}
       <li><b>Piso</b> = costo base ÷ (1 − desc. a tiendas). Ej. Magura 20 %: piso × 0.8 = costo. <b>A costo</b>: piso = el costo más caro de esos 2 lotes (ninguna unidad se vende bajo su costo). En 30+ meses se sugiere y lo confirmas con el botón.</li>
       <li><b>Oferta</b> = precio de lista × (1 − desc. %), nunca por debajo del piso, redondeado hacia arriba a múltiplos de S/ <span class="paso">5</span>.</li>
       <li>No entran: sin costo o sin precio de lista, piso ≥ precio de lista, ya tiene una oferta igual o menor, o ya está en otra campaña (también una por aprobar).</li>
-      <li><b>Basar en campaña anterior</b>: toma sus SKUs y los vuelve a calcular con el stock, costos y tramos de hoy. Muestra el % que tenían antes y cuál toca ahora; los que ya no pueden entrar salen en “Descartados” con el motivo.</li>
+      <li><b>Basar en campaña anterior</b>: toma sus SKUs y los vuelve a calcular con el stock, costos y tramos de hoy. Los que tenían <b>precio puesto a mano</b> (o a costo) repiten ese precio; el resto usa el % de hoy (o pulsa “Usar los precios de la campaña anterior”). Si hoy no se puede repetir el precio (el piso subió, iba a costo o pasaba el tope del 60 %) queda anotado el motivo, y el administrador puede bajarlo al aprobar. Los que ya no pueden entrar salen en “Descartados”.</li>
+      <li><b>Precio mínimo</b> al repetir: el piso normal; si antes iba a mano o a costo, puede bajar hasta el <b>costo</b> (el más caro de los 2 lotes ÷ 0.9). Por debajo del costo es <b>a pérdida</b>: solo el administrador, al aprobar.</li>
+      <li>Al calcular, la campaña queda <b>en preparación</b>: se guarda sola y la pueden trabajar varios a la vez (por ejemplo el supervisor y el administrador), cada uno con sus permisos. Los cambios del otro aparecen en unos segundos; si dos cambian el mismo SKU, queda el último. Lo que el administrador pone a costo o sobre el tope se respeta aunque la envíe el supervisor. Si se cierra la página o se va la luz, se abre desde “Campañas en preparación”.</li>
       <li>Al terminar se devuelve la oferta original. Si alguien la cambió a mano durante la campaña, no se pisa y queda marcado como <b>conflicto</b>.</li>
     </ul></details>
   </div>
@@ -488,7 +492,7 @@ async function apiSend(ep, metodo, body) {
   const r = await fetch(ep, { method: metodo, headers: { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 401) throw new Error('Sesión del portal expirada — vuelve a entrar al panel.');
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || 'Error');
+  if (!r.ok) { const e = new Error(d.error || 'Error'); e.datos = d; throw e; }
   return d;
 }
 async function descargarPost(ep, body, nombre) {
@@ -506,6 +510,10 @@ function vista(v) {
   document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('act', b.dataset.v === v));
   try { localStorage.setItem('promo_vista', v); } catch (e) {}
   if (v === 'camp') cpCargar();
+  if (v === 'crear' && CFG && !BORR) crListarBorr();
+  // Mientras estás en Crear campaña sin una abierta, la lista de campañas en preparación se actualiza sola
+  clearInterval(window._borrInt);
+  if (v === 'crear') window._borrInt = setInterval(() => { if (!BORR && !CR) crListarBorr(); }, 10000);
   if (v === 'desc') { dPintar(); tPintar(); }
   clearInterval(window._lkInt);
   if (v === 'links') { lkCargar(); window._lkInt = setInterval(lkCargar, 20000); }
@@ -537,7 +545,9 @@ async function initCampanas() {
   $('cp-aviso').innerHTML = CFG.escritura ? '' : `<div class="aviso">${av[0]}</div>`;
   let v = 'cand'; try { v = localStorage.getItem('promo_vista') || 'cand'; } catch (e) {}
   if (!M && v === 'desc') v = 'camp';
-  crCargarBases();
+  crCargarBases(); crListarBorr();
+  document.querySelectorAll('#v-crear .fila input, #v-crear .fila select').forEach(e => e.addEventListener('change', crAvance));
+  $('v-crear').addEventListener('focusout', () => setTimeout(() => { if (PEND_PINTAR) crRepintar(); }, 60));
   vista(v);
 }
 // Desde la tabla de candidatos: preparar campaña con la marca filtrada
@@ -548,6 +558,7 @@ function irACampana() {
   vista('crear');
 }
 function crMarca() {
+  if (BORR) return;
   const m = $('c-marca').value;
   $('c-dt').value = m && CFG.desc_tiendas[m] != null ? CFG.desc_tiendas[m] : '';
   $('c-dt').placeholder = m && CFG.desc_tiendas[m] == null ? '0 (sin definir)' : '';
@@ -555,6 +566,134 @@ function crMarca() {
   CR = null; $('cr-acciones').style.display = 'none'; $('tbl-crear').innerHTML = ''; $('cr-kpis').innerHTML = ''; $('cr-conteo').textContent = ''; $('cr-base-info').innerHTML = '';
   if ($('c-base').value) { const o = $('c-base').selectedOptions[0]; if (o && o.dataset.marca !== m) { $('c-base').value = ''; crBaseUI(); } }
 }
+// ── Campaña EN PREPARACIÓN compartida: se guarda sola y varios la trabajan a la vez, cada uno con sus permisos ──
+//  Se sube solo lo que cambió cada uno (por SKU) y cada 4 s se traen los cambios de los demás.
+const AV_CAMPOS = ['c-base', 'c-marca', 'c-nombre', 'c-inicio', 'c-fin', 'c-dt', 'c-desc', 'c-edad', 'c-dsv', 'c-cap', 'c-lmin', 'c-lmax'];
+const AV_FILTROS = ['c-base', 'c-dt', 'c-desc', 'c-edad', 'c-dsv', 'c-cap', 'c-lmin', 'c-lmax'];
+let BORR = null, AV_T = null, AV_PAUSA = false, SNAP = {}, FORM_SNAP = '', SYNC_T = null, PEND_PINTAR = false, SUBIENDO = false, OTRA_VEZ = false;
+const sigItem = x => JSON.stringify([x.sel ? 1 : 0, Math.round((Number(x.desc_pct) || 0) * 1e5) / 1e5, x.razon || '', x.a_costo ? 1 : 0, x.extremo_ok ? 1 : 0, x.nota_base || '']);
+const leerForm = () => { const f = {}; AV_CAMPOS.forEach(id => f[id] = $(id).value); return f; };
+const hora = d => new Date(d).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' });
+function crAvance() { if (!CR || AV_PAUSA) return; clearTimeout(AV_T); AV_T = setTimeout(crSubir, 800); }
+async function crSubir() {
+  if (!CR || AV_PAUSA) return;
+  if (SUBIENDO) { OTRA_VEZ = true; return; }
+  SUBIENDO = true;
+  try {
+    const form = leerForm(), fsig = JSON.stringify(form);
+    if (!BORR) {
+      const r = await apiSend('/api/promo-borr', 'POST', { marca: CR.marca, form, origen: CR.origen });
+      BORR = { id: r.id, ver: 0, form_ver: 1 }; FORM_SNAP = fsig; SNAP = {};
+      crSyncIniciar();
+    }
+    const items = {}, enviados = {};
+    CR.items.forEach(x => { const g = sigItem(x); if (SNAP[x.vid] !== g) { enviados[x.vid] = g;
+      items[x.vid] = { s: x.sel ? 1 : 0, d: x.desc_pct, r: x.razon || '', c: x.a_costo ? 1 : 0, e: x.extremo_ok ? 1 : 0, n: x.nota_base || '' }; } });
+    const formCambio = fsig !== FORM_SNAP;
+    if (Object.keys(items).length || formCambio) {
+      await apiSend(`/api/promo-borr/${BORR.id}`, 'PUT', { form: formCambio ? form : undefined, origen: CR.origen, items });
+      Object.assign(SNAP, enviados); if (formCambio) FORM_SNAP = fsig;
+    }
+    BORR.guardado = Date.now(); crBorrUI();
+  } catch (e) {
+    if (e.datos && e.datos.cerrada) crBorrCerrada({ texto: e.message });
+    else { $('cr-guardado').textContent = '⚠ No se pudo guardar (se reintenta)'; clearTimeout(AV_T); AV_T = setTimeout(crSubir, 5000); }
+  } finally { SUBIENDO = false; if (OTRA_VEZ) { OTRA_VEZ = false; crAvance(); } }
+}
+function crSyncIniciar() { clearInterval(SYNC_T); SYNC_T = setInterval(crSync, 4000); crBorrUI(); }
+function crSyncParar() { clearInterval(SYNC_T); SYNC_T = null; clearTimeout(AV_T); }
+async function crSync() {
+  if (!BORR || !CR || AV_PAUSA) return;
+  let d; try { d = await apiCall(`/api/promo-borr/${BORR.id}?desde=${BORR.ver}`); } catch (e) { return; }
+  if (!BORR) return;
+  if (d.cerrada) return crBorrCerrada(d.cerrada);
+  BORR.editando = d.editando;
+  if (d.borr.form && d.borr.form_ver > (BORR.form_ver || 0)) {
+    BORR.form_ver = d.borr.form_ver;
+    const local = leerForm();
+    if (JSON.stringify(local) === FORM_SNAP) {                       // sin cambios míos pendientes: tomo los del otro
+      const filtro = AV_FILTROS.some(k => String(d.borr.form[k] ?? '') !== String(local[k] ?? ''));
+      AV_CAMPOS.forEach(k => { if (d.borr.form[k] != null) $(k).value = d.borr.form[k]; });
+      FORM_SNAP = JSON.stringify(leerForm()); crBaseUI();
+      if (filtro) { showToast('Cambiaron los filtros: recalculando…'); await crProponer(false, { unir: true }); return; }
+    }
+  }
+  if (d.items.length) crAplicarRemotos(d.items, true);
+  crBorrUI();
+}
+// Aplica cambios de otros (si tengo un cambio sin subir en ese SKU, gana el mío)
+function crAplicarRemotos(items, avisar) {
+  let n = 0; const quienes = new Set();
+  items.forEach(g => {
+    BORR.ver = Math.max(BORR.ver, Number(g.ver) || 0);
+    const x = CR._map.get(Number(g.vid)); if (!x) return;
+    if (SNAP[x.vid] !== undefined && sigItem(x) !== SNAP[x.vid]) return;
+    const antes = sigItem(x);
+    x.desc_pct = Number(g.d) || 0; x.razon = g.r || ''; x.a_costo = !!Number(g.c); x.extremo_ok = !!Number(g.e); x.nota_base = g.n || null;
+    x._por = g.por; x._en = g.en; x._previo = null;
+    crRecalc(x); x.sel = !!Number(g.s) && x.puede;
+    SNAP[x.vid] = sigItem(x);
+    if (SNAP[x.vid] !== antes && g.por !== CFG.usuario) { n++; quienes.add(g.por); }
+  });
+  if (avisar && n) showToast(`${[...quienes].join(', ')} cambió ${n} SKU(s)`);
+  if (n || !avisar) crRepintar();
+}
+// No repintar mientras escribes en la tabla (se perdería lo que tecleas): se hace al salir del campo
+function crRepintar() {
+  const a = document.activeElement;
+  if (a && $('v-crear').contains(a) && /INPUT|SELECT/.test(a.tagName)) { PEND_PINTAR = true; return; }
+  PEND_PINTAR = false; crPintar();
+}
+function crBloquear() { $('c-marca').disabled = !!BORR; $('c-base').disabled = !!BORR; }
+function crBorrUI() {
+  crBloquear();
+  if (!BORR) { $('cr-guardado').textContent = ''; return; }
+  const ed = (BORR.editando || []).map(e => `${esc(e.usuario)}${e.usuario === CFG.usuario ? ' (tú)' : ''}`).join(', ');
+  $('cr-guardado').innerHTML = `En preparación <b>#${BORR.id}</b>, compartida${ed ? ' · trabajando: ' + ed : ''}${BORR.guardado ? ' · guardado ' + hora(BORR.guardado) : ''} <a href="#" onclick="crSalirBorr();return false">Salir</a>`;
+}
+function crLimpiarCrear() {
+  CR = null; $('cr-acciones').style.display = 'none'; $('tbl-crear').innerHTML = ''; $('cr-kpis').innerHTML = ''; $('cr-conteo').textContent = ''; $('cr-base-info').innerHTML = '';
+}
+function crSalirBorr() {
+  crSyncParar(); BORR = null; SNAP = {}; crLimpiarCrear(); crBorrUI(); crListarBorr();
+  showToast('Saliste. La campaña en preparación queda guardada para seguir luego.');
+}
+function crBorrCerrada(c) {
+  crSyncParar(); BORR = null; SNAP = {}; crLimpiarCrear(); crBorrUI(); crListarBorr();
+  alert(c.texto || (c.estado === 'enviada' ? `${c.por || 'Otro usuario'} ya envió esta campaña (#${c.campana_id}). Mírala en “Campañas”.` : `${c.por || 'Otro usuario'} descartó esta campaña en preparación.`));
+}
+// Lista de campañas en preparación (de todos)
+async function crListarBorr() {
+  if (BORR) { $('cr-borrador').innerHTML = ''; return; }
+  let d; try { d = await apiCall('/api/promo-borr'); } catch (e) { return; }
+  if (BORR) return;
+  $('cr-borrador').innerHTML = d.borradores.length ? `<div class="aviso" style="margin:8px 0"><b>Campañas en preparación</b> (se guardan solas; pueden trabajarlas varios a la vez):
+    ${d.borradores.map(b => `<div style="margin-top:6px">#${b.id} · <b>${esc(b.nombre || 'Oferta ' + b.marca)}</b> · ${esc(b.marca)} · empezó ${esc(b.creado_por || '—')} · ${N(b.n_sel)} SKU(s) elegidos · último cambio ${new Date(b.actualizado).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' })}${b.editando.length ? ' · <b>trabajando ahora: ' + b.editando.map(e => esc(e.usuario)).join(', ') + '</b>' : ''}
+      <button class="btn" onclick="crAbrirBorr(${b.id})">Abrir</button>${CFG.rol === 'maestro' || b.creado_por === CFG.usuario ? ` <button class="btn btn-sec" onclick="crDescartarBorr(${b.id})">Descartar</button>` : ''}</div>`).join('')}</div>` : '';
+}
+async function crAbrirBorr(id) {
+  let d; try { d = await apiCall(`/api/promo-borr/${id}?desde=0`); } catch (e) { return showToast(e.message, true); }
+  if (d.cerrada) { crListarBorr(); return showToast('Esa campaña ya no está en preparación', true); }
+  AV_PAUSA = true;
+  try {
+    crSyncParar(); await crCargarBases();
+    const f = d.borr.form || {};
+    AV_CAMPOS.forEach(k => { if (f[k] != null) $(k).value = f[k]; });
+    if (f['c-base'] && $('c-base').value !== f['c-base']) $('c-base').value = '';
+    delete $('c-nombre').dataset.auto;
+    BORR = { id: d.borr.id, ver: 0, form_ver: d.borr.form_ver, editando: d.editando };
+    FORM_SNAP = JSON.stringify(leerForm()); SNAP = {};
+    $('cr-borrador').innerHTML = ''; crBaseUI(); crBorrUI();
+    await crProponer(false, { unir: true });
+  } finally { AV_PAUSA = false; }
+  if (BORR) crSyncIniciar();
+}
+async function crDescartarBorr(id) {
+  if (!confirm(`¿Descartar la campaña en preparación #${id}? Se pierde para todos.`)) return;
+  try { await apiSend(`/api/promo-borr/${id}`, 'DELETE'); showToast('Descartada'); } catch (e) { showToast(e.message, true); }
+  crListarBorr();
+}
+
 // ── Reutilizar una campaña anterior ──
 async function crCargarBases() {
   try {
@@ -577,12 +716,39 @@ function crBase() {
   }
   crBaseUI();
 }
+// Repite en el SKU el precio que tuvo en la campaña anterior, siempre que no quede bajo el precio mínimo de HOY:
+//  · ≥ piso normal (costo ÷ (1 − desc. tiendas)) → ese precio, a mano.
+//  · entre el costo y el piso → ese precio A COSTO (permitido si antes iba a mano o a costo; si no, solo el administrador).
+//  · bajo el costo de hoy (cambió el lote) → queda a costo y se anota: A PÉRDIDA solo el administrador, al aprobar.
+function crAplicarBase(x) {
+  const M = CFG.rol === 'maestro', obj = Number(x.base_precio) || 0;
+  if (!x.en_base || !(obj > 0) || x.en_campana || !(x.lista > 0)) return false;
+  const dt = CR.desc_tienda;
+  const minNormal = precioPromo(x, { desc_pct: 95, desc_tienda: dt, a_costo: false }).piso;
+  const minCosto = precioPromo(x, { desc_pct: 95, desc_tienda: dt, a_costo: true }).piso;
+  const puedeCosto = M || x.base_manual || x.base_a_costo;
+  x.nota_base = null; x._previo = null;
+  const pd = (1 - obj / x.lista) * 100;
+  if (minNormal != null && obj >= minNormal) { x.a_costo = false; x.desc_pct = pd; x.razon = 'Manual: precio de la campaña anterior'; }
+  else if (puedeCosto && minCosto != null && obj >= minCosto) { x.a_costo = true; x.desc_pct = pd; x.razon = 'Manual: precio de la campaña anterior (a costo)'; }
+  else if (puedeCosto && minCosto != null) {
+    x.a_costo = true; x.desc_pct = 95; x.razon = 'A costo: el precio anterior hoy sería a pérdida';
+    x.nota_base = `Antes ${S(obj)}; hoy el costo es ${S(minCosto)} (cambió el lote o el costo). A pérdida solo el administrador (al aprobar).`;
+  } else {
+    x.a_costo = false; x.desc_pct = 95; x.razon = 'Al piso: el precio anterior hoy no se puede';
+    x.nota_base = minNormal == null ? `Antes ${S(obj)}; hoy no tiene costo de lote para calcular el mínimo.`
+      : `Antes ${S(obj)}; el mínimo hoy es ${S(minNormal)}. Más abajo es a costo: solo el administrador (al aprobar).`;
+  }
+  crRecalc(x);
+  if (x.requiere_confirmar) { x.extremo_ok = true; x.requiere_confirmar = false; }   // el precio ya lo decidió el administrador antes
+  if (x.puede) x.sel = true;
+  return true;
+}
 function crUsarPctBase() {
-  if (!CR) return; let n = 0;
-  CR.items.filter(x => x.en_base && x.base_desc > 0 && !x.en_campana).forEach(x => {
-    x.desc_pct = x.base_desc; x.razon = 'Manual: % de la campaña anterior'; crRecalc(x); if (x.puede) { x.sel = true; n++; }
-  });
-  showToast(`${n} SKU(s) con el % de la campaña anterior (sin bajar del piso de hoy)`); crPintar();
+  if (!CR) return; let n = 0, notas = 0;
+  CR.items.forEach(x => { if (crAplicarBase(x)) { n++; if (x.nota_base) notas++; } });
+  showToast(`${n} SKU(s) con el precio de la campaña anterior` + (notas ? ` · ${notas} no se pudieron repetir (ver Razón)` : ''));
+  crPintar();
 }
 function crBaseInfo() {
   const el = $('cr-base-info');
@@ -599,7 +765,8 @@ function precioPromo(it, o) {
   const lista = Number(it.lista) || 0, costo = Number(it.costo_base) || 0;
   const res = { piso: null, desc_max: null, precio: null, desc_real: null, motivo: null };
   if (!(lista > 0)) { res.motivo = 'sin_precio'; return res; }
-  const ref = Number(it.piso_ref) || 0;                       // supervisor sin acceso a costos: el servidor manda solo el piso
+  // supervisor sin acceso a costos: el servidor manda solo los pisos (normal y a costo)
+  const ref = Number(o.a_costo ? it.piso_costo_ref : it.piso_ref) || 0;
   if (!(costo > 0) && !(ref > 0)) { res.motivo = 'sin_costo'; return res; }
   const dt = Math.min(90, Math.max(0, Number(o.desc_tienda) || 0));
   const piso = !(costo > 0) ? ref : o.a_costo ? arriba(Math.max(costo, Number(it.costo_max) || 0)) : arriba(costo / (1 - dt / 100));
@@ -624,15 +791,32 @@ function crBody() {
     filtros: { edad_min: $('c-edad').value ? Math.round(Number($('c-edad').value) * 30.4375) : '', dsv_min: $('c-dsv').value ? Math.round(Number($('c-dsv').value) * 30.4375) : '', capital_min: $('c-cap').value, lista_min: $('c-lmin').value, lista_max: $('c-lmax').value }
   };
 }
-async function crProponer(conIA) {
+async function crProponer(conIA, opc) {
+  opc = opc || {};
   if (!$('c-marca').value) return showToast('Elige una marca', true);
+  if (BORR && !opc.unir && !confirm(`Recalcular reemplaza lo que eligieron TODOS en la campaña en preparación #${BORR.id}.\n\n¿Continuar?`)) return;
   const btn = conIA ? $('btn-ia') : $('btn-prop'), txt = btn.textContent;
   btn.disabled = true; btn.textContent = conIA ? 'La IA está pensando…' : 'Calculando…';
   $('cr-conteo').textContent = 'Leyendo stock, lotes y ventas de la marca…';
   try {
-    CR = await apiSend('/api/promo-propuesta', 'POST', { ...crBody(), usar_ia: conIA });
-    // Con campaña base: se preseleccionan solo sus SKUs que pueden entrar
+    const pausa = AV_PAUSA; AV_PAUSA = true;
+    try { CR = await apiSend('/api/promo-propuesta', 'POST', { ...crBody(), usar_ia: conIA }); } finally { AV_PAUSA = pausa; }
+    CR._map = new Map(CR.items.map(x => [x.vid, x]));
+    // Con campaña base: se preseleccionan solo sus SKUs que pueden entrar, y los que tenían precio a mano lo repiten
     CR.items.forEach(x => { x.sel = x.entra && (!CR.base || !!x.en_base); });
+    if (CR.base) CR.items.forEach(x => { crRecalc(x); if (x.en_base && (x.base_manual || x.base_a_costo)) crAplicarBase(x); });
+    if (BORR && opc.unir) {
+      // Entrar (o re-entrar) a la campaña compartida: se ponen las elecciones de todos sobre el stock y costos de hoy
+      const d = await apiCall(`/api/promo-borr/${BORR.id}?desde=0`);
+      if (d.cerrada) return crBorrCerrada(d.cerrada);
+      BORR.ver = 0; SNAP = {};
+      CR.items.forEach(x => { x.sel = false; });
+      crAplicarRemotos(d.items, false);
+      CR.items.forEach(x => { if (SNAP[x.vid] === undefined) SNAP[x.vid] = sigItem(x); });
+      if (d.borr.origen) CR.origen = d.borr.origen;
+      const faltan = d.items.filter(g => Number(g.s) && !CR._map.get(Number(g.vid))).length;
+      if (faltan) showToast(`${faltan} SKU(s) elegidos ya no tienen stock o no están disponibles`, true);
+    } else if (BORR) SNAP = {};                                   // recalculado a mano: se sube todo
     crOpcionesTramo(); crBaseUI(); crBaseInfo();
     if (CR.aviso_ia) showToast(CR.aviso_ia, true);
     $('cr-acciones').style.display = '';
@@ -656,10 +840,10 @@ function crCambia(vid, campo, el) {
     }
     x.sel = el.checked;
   }
-  if (campo === 'a_costo') { (el.checked ? ponerACosto : quitarACosto)(x, 'A costo (manual)'); crRecalc(x); if (x.puede && !x.sel) x.sel = true; }
-  if (campo === 'desc') { x.desc_pct = Number(el.value) || 0; x.razon = 'Manual'; crRecalc(x); if (x.puede) x.sel = x.desc_pct > 0; }
+  if (campo === 'a_costo') { (el.checked ? ponerACosto : quitarACosto)(x, 'A costo (manual)'); crRecalc(x); if (x.puede && !x.requiere_confirmar && !x.sel) x.sel = true; }
+  if (campo === 'desc') { x.desc_pct = Number(el.value) || 0; x.razon = 'Manual'; x.nota_base = null; crRecalc(x); if (x.puede) x.sel = x.desc_pct > 0; }
   if (campo === 'precio') {                                   // escribir el precio directo → se convierte en %
-    const p = Number(el.value); if (p > 0 && x.lista > 0) { x.desc_pct = Math.round((1 - p / x.lista) * 1000) / 10; x.razon = 'Manual'; crRecalc(x); }
+    const p = Number(el.value); if (p > 0 && x.lista > 0) { x.desc_pct = (1 - p / x.lista) * 100; x.razon = 'Manual'; x.nota_base = null; crRecalc(x); }
   }
   crPintar(true);
 }
@@ -674,7 +858,7 @@ function quitarACosto(x) {
 }
 function crConfirmarCosto() {
   const pend = CR.items.filter(x => x.sugiere_costo && !x.a_costo && !x.en_campana && x.costo_base > 0);
-  pend.forEach(x => { ponerACosto(x, 'A costo (confirmado)'); crRecalc(x); if (x.puede) x.sel = true; });
+  pend.forEach(x => { ponerACosto(x, 'A costo (confirmado)'); crRecalc(x); if (x.puede && !x.requiere_confirmar) x.sel = true; });
   showToast(`${pend.length} SKU(s) a costo. Desmarca “A costo” en los que no quieras.`);
   crPintar();
 }
@@ -689,12 +873,12 @@ function crOpcionesTramo() {
 function crVisibles() {
   const q = $('cr-buscar').value.toLowerCase().trim(), solo = $('cr-solo').checked, tr = $('cr-tramo').value;
   const soloBase = CR.base && $('c-base-solo').checked;
-  return CR.items.filter(x => (!solo || x.puede) && (!soloBase || x.en_base) && (!tr || tramoBase(x) === tr) && (!q || (x.sku + ' ' + x.nombre).toLowerCase().includes(q)));
+  return CR.items.filter(x => (!solo || x.puede) && (!soloBase || x.en_base || x.sel) && (!tr || tramoBase(x) === tr) && (!q || (x.sku + ' ' + x.nombre).toLowerCase().includes(q)));
 }
 function crPintar(soloKpis) {
   if (!CR) return;
   CR.items.forEach(x => { if (x.puede === undefined) crRecalc(x); });
-  const sel = CR.items.filter(x => x.sel && x.puede);
+  const sel = CR.items.filter(x => x.sel && x.puede && !x.requiere_confirmar);
   const cap = sel.reduce((s, x) => s + x.capital, 0);
   const venta = sel.reduce((s, x) => s + x.precio * x.stock, 0), ventaLista = sel.reduce((s, x) => s + x.lista * x.stock, 0);
   const costo = sel.reduce((s, x) => s + x.costo_base * x.stock, 0);
@@ -713,6 +897,7 @@ function crPintar(soloKpis) {
     bc.title = `Si se vende todo: de ${S(antes)} a ${S(despues)}. Puedes desmarcar después los que no quieras.`;
   } else bc.style.display = 'none';
   crFilas();
+  crAvance();
 }
 // Margen de Kuranko con el precio de oferta, sobre el costo base (2 lotes más antiguos).
 //  Arriba: vendiendo a precio taller oferta (PVP oferta − desc. a tiendas; en a costo = PVP oferta). Abajo: al público.
@@ -725,7 +910,7 @@ function margenCelda(x) {
 }
 function crFilas() {
   const rows = crVisibles();
-  const sel = CR.items.filter(x => x.sel && x.puede).length;
+  const sel = CR.items.filter(x => x.sel && x.puede && !x.requiere_confirmar).length;
   $('cr-conteo').innerHTML = `<b>${N(sel)}</b> seleccionados · mostrando ${N(Math.min(rows.length, MAX_FILAS))} de ${N(rows.length)}`;
   const M = CFG.rol === 'maestro', VC = CFG.ve_costos;
   const head = `<thead><tr><th></th><th>Producto</th>${VC ? '<th class="n" title="Margen de Kuranko al vender a precio taller oferta (peor caso) y, debajo, al público a PVP oferta">Margen oferta</th>' : ''}<th class="n">Meses sin venta</th><th class="n">Capital</th><th class="n">Stock</th>
@@ -733,7 +918,7 @@ function crFilas() {
   if (!rows.length) { $('tbl-crear').innerHTML = head + '<tbody><tr><td colspan="14" class="vacio">Ningún SKU con esos filtros.</td></tr></tbody>'; return; }
   $('tbl-crear').innerHTML = head + '<tbody>' + rows.slice(0, MAX_FILAS).map(x => `<tr style="${x.puede ? '' : 'opacity:.55'}">
     <td><input type="checkbox" ${x.sel ? 'checked' : ''} ${x.puede ? '' : 'disabled'} onchange="crCambia(${x.vid},'sel',this)"></td>
-    <td><div class="nom">${esc(x.nombre)}</div><div class="sku">${esc(x.sku)}${VC ? ` · costo base ${S(x.costo_base)} <span title="Costo con IGV ÷ 0.9 (incluye gastos)">(÷0.9)</span>` : ''} · ${N(x.und_lotes_base)} und en 2 lotes</div>${x.en_base ? `<div class="sub"><span class="chip c-v" title="Estuvo en la campaña #${CR.base.id}">antes −${N(x.base_desc, 1)}%${x.base_manual ? ' (precio fijo)' : x.base_a_costo ? ' (a costo)' : ''}</span>${x.puede && x.desc_real != null ? ` → ahora −${N(x.desc_real, 1)}%` : ''}</div>` : ''}${x.alerta_costo ? `<div class="sub" style="white-space:normal;color:var(--fg-r)">⚠ ${esc(x.alerta_costo)}</div>` : ''}${x.requiere_confirmar ? `<div><span class="chip c-r" title="Marca la casilla para confirmarlo">−${N(x.desc_real, 1)}% supera el tope: confirma</span></div>` : ''}</td>
+    <td><div class="nom">${esc(x.nombre)}</div><div class="sku">${esc(x.sku)}${VC ? ` · costo base ${S(x.costo_base)} <span title="Costo con IGV ÷ 0.9 (incluye gastos)">(÷0.9)</span>` : ''} · ${N(x.und_lotes_base)} und en 2 lotes</div>${x.en_base ? `<div class="sub"><span class="chip c-v" title="Estuvo en la campaña #${CR.base.id}">antes ${x.base_precio ? S(x.base_precio) + ' · ' : ''}−${N(x.base_desc, 1)}%${x.base_manual ? ' (a mano)' : x.base_a_costo ? ' (a costo)' : ''}</span>${x.puede && x.desc_real != null ? ` → ahora −${N(x.desc_real, 1)}%` : ''}</div>` : ''}${x.alerta_costo ? `<div class="sub" style="white-space:normal;color:var(--fg-r)">⚠ ${esc(x.alerta_costo)}</div>` : ''}${x.a_costo && CFG.rol !== 'maestro' ? '<div><span class="chip c-r" title="Puesto a costo por el administrador (o repetido de la campaña anterior)">a costo</span></div>' : ''}${x.requiere_confirmar ? `<div><span class="chip c-r" title="Marca la casilla para confirmarlo">−${N(x.desc_real, 1)}% supera el tope: confirma</span></div>` : ''}</td>
     ${VC ? `<td class="n">${margenCelda(x)}</td>` : ''}
     <td class="n">${x.dias_sin_venta >= CFG.nunca ? '<span class="chip c-r" title="Nunca se vendió">nunca</span>' : N(x.dias_sin_venta / 30.4375, 1)}<div class="sub">${N(x.und_12m)} vend. 12 m</div></td>
     <td class="n">${S(x.capital)}</td>
@@ -745,18 +930,18 @@ function crFilas() {
     <td class="n">${x.precio != null ? `<input type="number" value="${x.precio}" step="${PASO()}" style="width:84px;font-weight:700" onchange="crCambia(${x.vid},'precio',this)"><div class="sub">−${N(x.desc_real, 1)}%</div>` : '—'}</td>
     <td class="n">${x.piso != null ? S(x.piso) + `<div class="sub">máx. ${N(x.desc_max, 1)}%</div>` : '—'}</td>
     ${M ? `<td><input type="checkbox" ${x.a_costo ? 'checked' : ''} onchange="crCambia(${x.vid},'a_costo',this)" title="Liquidar a costo: ignora el descuento a tiendas"></td>` : ''}
-    <td><div class="sub" style="white-space:normal;max-width:260px">${esc(x.en_campana ? 'Ya está en la campaña #' + x.en_campana : x.motivo && x.motivo !== 'sin_descuento' ? MOT[x.motivo] : x.razon || '')}</div></td>
+    <td><div class="sub" style="white-space:normal;max-width:260px">${esc(x.en_campana ? 'Ya está en la campaña #' + x.en_campana : x.motivo && x.motivo !== 'sin_descuento' ? MOT[x.motivo] : x.razon || '')}</div>${x.nota_base && !x.en_campana ? `<div class="sub" style="white-space:normal;max-width:260px;color:var(--fg-warn)">⚠ ${esc(x.nota_base)}</div>` : ''}${x._por && x._por !== CFG.usuario ? `<div class="sub">cambió ${esc(x._por)} ${x._en ? hora(x._en) : ''}</div>` : ''}</td>
   </tr>`).join('') + '</tbody>';
 }
 function crElecciones() {
-  const sel = CR.items.filter(x => x.sel && x.puede);
-  const desc_manual = {}, razones = {};
-  sel.forEach(x => { desc_manual[x.vid] = x.desc_pct; razones[x.vid] = x.razon; });
+  const sel = CR.items.filter(x => x.sel && x.puede && !x.requiere_confirmar);
+  const desc_manual = {}, razones = {}, notas_base = {};
+  sel.forEach(x => { desc_manual[x.vid] = x.desc_pct; razones[x.vid] = x.razon; if (x.nota_base) notas_base[x.vid] = x.nota_base; });
   return {
-    ...crBody(), desc_tienda: CR.desc_tienda, desc_manual, razones,
+    ...crBody(), desc_tienda: CR.desc_tienda, desc_manual, razones, notas_base,
     a_costo: CR.items.filter(x => x.a_costo).map(x => x.vid),
     extremo_ok: CR.items.filter(x => x.extremo_ok).map(x => x.vid),
-    excluir: CR.items.filter(x => !(x.sel && x.puede)).map(x => x.vid), sel
+    excluir: CR.items.filter(x => !(x.sel && x.puede && !x.requiere_confirmar)).map(x => x.vid), sel
   };
 }
 async function crExcel() {
@@ -779,12 +964,15 @@ async function crGuardar() {
   if (!confirm(msg)) return;
   const btn = $('btn-guardar'); btn.disabled = true; btn.textContent = 'Guardando…';
   try {
-    const r = await apiSend('/api/promo-campanas', 'POST', { ...b, inicio: ini, fin, nombre: $('c-nombre').value, origen: CR.origen });
+    clearTimeout(AV_T); await crSubir();                         // que lo último quede guardado (y quién puso cada cosa)
+    crSyncParar();
+    const r = await apiSend('/api/promo-campanas', 'POST', { ...b, inicio: ini, fin, nombre: $('c-nombre').value, origen: CR.origen, borr_id: BORR ? BORR.id : undefined });
+    BORR = null; SNAP = {}; crBorrUI(); $('cr-borrador').innerHTML = '';
     showToast(r.por_aprobar ? `Campaña #${r.id} enviada para aprobación (${r.items} SKUs)` : `Campaña #${r.id} guardada (${r.items} SKUs)` + (r.aplicado ? ` · aplicados ${r.aplicado.aplicados}, omitidos ${r.aplicado.omitidos}` : ''));
     CR = null; $('tbl-crear').innerHTML = ''; $('cr-kpis').innerHTML = ''; $('cr-acciones').style.display = 'none'; $('cr-conteo').textContent = '';
     $('cr-base-info').innerHTML = ''; $('c-base').value = ''; crBaseUI(); crCargarBases();
     vista('camp');
-  } catch (e) { showToast(e.message, true); }
+  } catch (e) { showToast(e.message, true); if (BORR && !SYNC_T) crSyncIniciar(); }
   finally { btn.disabled = false; btn.textContent = CFG.rol === 'maestro' ? 'Guardar campaña' : 'Enviar para aprobación'; }
 }
 
@@ -853,9 +1041,9 @@ async function cpVer(id) {
   el.innerHTML = `<h3 style="margin-top:16px">#${c.id} · ${esc(c.nombre)} <span class="chip ${CH_EST[c.estado]}">${EST_TXT[c.estado] || c.estado}</span></h3>
     <div class="desc">${fLima(c.inicio)} → ${fLima(c.fin)} · ${esc(c.marca)} · descuento a tiendas ${N(c.desc_tienda, 1)}% · creada por ${esc(c.creado_por || '—')}${c.aprobada_por ? (c.estado === 'rechazada' ? ' · rechazó ' : ' · aprobó ') + esc(c.aprobada_por) : ''}${c.rechazo ? ' (' + esc(c.rechazo) + ')' : ''}${c.nota ? ' · ' + esc(c.nota) : ''}</div>
     ${c.estado === 'por_aprobar' ? `<div class="aviso">Esperando aprobación del administrador: todavía no cambió ningún precio.${d.rol === 'maestro' ? ` <button class="btn" onclick="cpAprobar(${c.id})">Aprobar</button> <button class="btn btn-sec" onclick="cpRechazar(${c.id})">Rechazar</button>` : ''}</div>` : ''}
-    <div class="tabla-wrap"><table><thead><tr><th>Producto</th><th>Estado</th><th>Tramo</th><th class="n">Precio lista</th><th class="n">Oferta antes</th><th class="n">Oferta campaña</th><th class="n">Desc.</th>${CFG.ve_costos ? '<th class="n">Costo base · piso</th>' : ''}<th>Nota</th><th></th></tr></thead><tbody>` +
+    <div class="tabla-wrap"><table><thead><tr><th>Producto</th><th>Estado</th><th>Tramo</th><th class="n">Precio lista</th><th class="n">Oferta antes</th><th class="n">Oferta campaña</th><th class="n">Desc.</th>${c.base_id ? `<th class="n" title="Precio que tuvo en la campaña #${c.base_id}">Campaña anterior</th>` : ''}${CFG.ve_costos ? '<th class="n">Costo base · piso</th>' : ''}<th>Nota</th><th></th></tr></thead><tbody>` +
     d.items.map(i => `<tr>
-      <td><div class="nom">${esc(i.nombre)}</div><div class="sku">${esc(i.sku)}${i.a_costo ? ' · <b>a costo</b>' : ''}${i.precio_manual != null ? ` · <b title="Puesto a mano: se mantiene aunque cambie el lote (solo sube si el nuevo piso lo supera)">precio fijo S/ ${Number(i.precio_manual)}</b>` : ''}</div></td>
+      <td><div class="nom">${esc(i.nombre)}</div><div class="sku">${esc(i.sku)}${i.perdida_ok ? ' · <b style="color:var(--fg-r)">a pérdida</b>' : i.a_costo ? ' · <b>a costo</b>' : ''}${i.precio_manual != null ? ` · <b title="Puesto a mano: se mantiene aunque cambie el lote (solo sube si el nuevo piso lo supera)">precio fijo S/ ${Number(i.precio_manual)}</b>` : ''}</div></td>
       <td><span class="chip ${CH_EST[i.estado]}">${i.estado}</span></td>
       <td><span class="chip c-g" style="white-space:normal">${esc(i.tramo || '—')}</span></td>
       <td class="n">${S(i.lista)}</td>
@@ -864,6 +1052,7 @@ async function cpVer(id) {
         ? `<input type="number" step="5" value="${Number(i.precio)}" ${CFG.rol === 'maestro' ? '' : `min="${Number(i.precio)}"`} style="width:90px;font-weight:700;background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:4px 6px;text-align:right" onchange="cpPrecio(${c.id},${i.vid},this)" title="${CFG.rol === 'maestro' ? 'Cambia el precio de oferta (no baja del piso)' : 'Solo puedes subirlo (menos descuento)'}">`
         : `<b>${S(i.precio)}</b>`}</td>
       <td class="n">${i.lista ? N((1 - i.precio / i.lista) * 100, 1) + '%' : '—'}</td>
+      ${c.base_id ? `<td class="n">${i.precio_base ? S(i.precio_base) : '—'}${i.base_nota && Number(i.precio_base) < Number(i.precio) ? `<div class="sub" style="white-space:normal;max-width:200px;color:var(--fg-warn)">${esc(i.base_nota)}</div>` : ''}${cpBotonBase(c, i, d.rol, vivo)}</td>` : ''}
       ${CFG.ve_costos ? `<td class="n">${S(i.costo_base)}<div class="sub">piso ${S(i.piso)}</div></td>` : ''}
       <td><div class="sub" style="white-space:normal;max-width:280px">${esc(i.nota || i.razon || '')}</div></td>
       <td>${vivo && ['activo', 'pendiente'].includes(i.estado) ? `<button class="btn btn-sec" onclick="cpQuitar(${c.id},${i.vid})">Quitar</button>` : ''}</td>
@@ -871,14 +1060,30 @@ async function cpVer(id) {
     (d.log.length ? `<details class="ayuda"><summary>Historial de cambios (${d.log.length})</summary><ul>${d.log.map(l => `<li>${new Date(l.en).toLocaleString('es-PE')} · ${esc(l.accion)} · SKU #${l.vid}: ${l.antes == null ? 'vacía' : 'S/ ' + l.antes} → ${l.despues == null ? 'vacía' : 'S/ ' + l.despues}${l.nota ? ' · ' + esc(l.nota) : ''}</li>`).join('')}</ul></details>` : '');
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
+// Maestro: botones para bajar al precio de la campaña anterior. Si hoy queda bajo el costo: "a costo" o "a pérdida".
+function cpBotonBase(c, i, rol, vivo) {
+  const pb = Number(i.precio_base) || 0, pr = Number(i.precio) || 0;
+  if (rol !== 'maestro' || !vivo || !['activo', 'pendiente'].includes(i.estado) || !(pb > 0) || pb >= pr) return '';
+  const bt = (v, txt, tit) => `<button class="btn btn-sec" style="padding:3px 8px;font-size:12px;margin-top:3px" onclick="cpPrecio(${c.id},${i.vid},{value:${v}})" title="${tit || ''}">${txt}</button>`;
+  if (Number(i.costo_base) > 0) {
+    const min = arriba(Math.max(Number(i.costo_base), Number(i.costo_max) || 0));      // costo: el más caro de los 2 lotes (÷ 0.9)
+    if (pb < min) return `<div>${min < pr ? bt(min, `A costo ${S(min)}`, 'Lo más bajo sin perder') : ''} ${bt(pb, `A pérdida ${S(pb)}`, 'Precio de la campaña anterior: hoy queda bajo el costo')}</div>`;
+  }
+  return `<div>${bt(pb, `Bajar a ${S(pb)}`)}</div>`;
+}
 async function cpPrecio(id, vid, el) {
   const v = Number(el.value);
   try {
-    let r;
-    try { r = await apiSend(`/api/promo-campanas/${id}/precio/${vid}`, 'POST', { precio: v }); }
-    catch (e) {
-      if (!/tope de seguridad/.test(e.message) || !confirm(e.message + '\n\n¿Confirmas este precio?')) throw e;
-      r = await apiSend(`/api/promo-campanas/${id}/precio/${vid}`, 'POST', { precio: v, confirmar_tope: true });
+    let r; const body = { precio: v };
+    for (let i = 0; i < 4 && !r; i++) {
+      try { r = await apiSend(`/api/promo-campanas/${id}/precio/${vid}`, 'POST', body); }
+      catch (e) {
+        const dd = e.datos || {};
+        if (dd.requiere_perdida && confirm('⚠ ' + e.message + '\n\n¿Confirmas venderlo A PÉRDIDA? Se mantiene ese precio aunque cambie el lote.')) { body.confirmar_perdida = true; continue; }
+        if (dd.requiere_costo && confirm(e.message + '\n\n¿Lo pones A COSTO con este precio?')) { body.confirmar_costo = true; continue; }
+        if (dd.requiere_confirmar && confirm(e.message + '\n\n¿Confirmas este precio?')) { body.confirmar_tope = true; continue; }
+        throw e;
+      }
     }
     showToast(r.sin_cambio ? 'Sin cambios' : `Precio de oferta: ${S(r.precio)}`);
     cpVer(id);

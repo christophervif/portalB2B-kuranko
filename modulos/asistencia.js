@@ -39,6 +39,11 @@
 //  la tienda). Desde cualquier otro dispositivo la marca se rechaza con
 //  "Error de validación, prueba en otro dispositivo.".
 //
+//  Ausencias justificadas (descanso médico, permiso, vacaciones…): por días
+//  completos o por unas horas. No son falta y no hay que compensarlas: el día
+//  completo no se exige; las horas justificadas cancelan la deuda de ese día y
+//  la tardanza no cuenta.
+//
 //  Control cruzado (pasivo): lee del sistema principal (solo lectura) la primera
 //  y la última acción de cada usuario en el día (ventas, movimientos de stock…)
 //  para comparar "marcó a las 8:55" con "empezó a trabajar a las 9:30".
@@ -55,6 +60,7 @@ const MAX_DIAS_REPORTE = 93;
 const MIN_FUERA = 5;
 const GAP_SENAL_MIN = 30;     // con ubicación periódica: más de 30 min sin datos = "sin señal"
 const MARGEN_UBIC_MIN = 60;
+const TIPOS_JUST = { medico: 'Descanso médico', permiso: 'Permiso', vacaciones: 'Vacaciones', licencia: 'Licencia', otro: 'Justificado' };
 // Feriados nacionales de Perú (Ley 31301 y modificatorias). Se precargan una vez.
 const FERIADOS_PERU = [
   ['2026-01-01', 'Año Nuevo'], ['2026-04-02', 'Jueves Santo'], ['2026-04-03', 'Viernes Santo'], ['2026-05-01', 'Día del Trabajo'],
@@ -176,6 +182,19 @@ module.exports = function registrarAsistencia({
     for (const t of ['asist_config', 'asist_personal'])
       try { await portalPool.query(`ALTER TABLE ${t} ADD COLUMN horario_json TEXT NULL`); } catch (e) { /* ya existe */ }
     // Feriados (se precargan los nacionales una sola vez; luego los maneja el administrador)
+    await portalPool.query(`
+      CREATE TABLE IF NOT EXISTS asist_justificaciones (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        usuario VARCHAR(80) NOT NULL,
+        desde DATE NOT NULL,
+        hasta DATE NOT NULL,
+        tipo VARCHAR(20) NOT NULL,
+        minutos INT NULL,
+        nota VARCHAR(300) NULL,
+        creado_por VARCHAR(80) NULL,
+        creado_ts DATETIME NULL,
+        KEY ix_usu (usuario, desde, hasta)
+      )`);
     await portalPool.query(`
       CREATE TABLE IF NOT EXISTS asist_feriados (
         fecha DATE PRIMARY KEY,
@@ -723,6 +742,24 @@ module.exports = function registrarAsistencia({
   async function construirResumen(desde, hasta, { usuario = null, conActividad = true } = {}) {
     const c = await leerConfig();
     const feriados = await feriadosEntre(desde, hasta);
+    // Ausencias justificadas: { 'usuario|fecha': {tipo, nombre, minutos, nota, id} }
+    const just = {};
+    {
+      const [jr] = await portalPool.query(
+        `SELECT id, usuario, DATE_FORMAT(desde,'%Y-%m-%d') AS d, DATE_FORMAT(hasta,'%Y-%m-%d') AS h, tipo, minutos, nota
+         FROM asist_justificaciones WHERE hasta >= ? AND desde <= ? ${usuario ? 'AND usuario=?' : ''}`,
+        usuario ? [desde, hasta, usuario] : [desde, hasta]);
+      jr.forEach(j => {
+        for (let f = j.d < desde ? desde : j.d; f <= j.h && f <= hasta; f = sumarDias(f, 1)) {
+          const k = j.usuario + '|' + f, prev = just[k];
+          const x = { id: j.id, tipo: j.tipo, nombre: TIPOS_JUST[j.tipo] || 'Justificado', minutos: j.minutos == null ? null : Number(j.minutos), nota: j.nota || '' };
+          // un día completo manda sobre un permiso por horas; dos permisos por horas se suman
+          if (!prev) just[k] = x;
+          else if (x.minutos == null) just[k] = x;
+          else if (prev.minutos != null) just[k] = { ...prev, minutos: prev.minutos + x.minutos, nota: [prev.nota, x.nota].filter(Boolean).join(' · ') };
+        }
+      });
+    }
     const [pers] = await portalPool.query(
       `SELECT *, DATE_FORMAT(creado,'%Y-%m-%d') AS creado_f FROM asist_personal ${usuario ? 'WHERE usuario=?' : 'WHERE controlar=1'} ORDER BY nombre, usuario`,
       usuario ? [usuario] : []);
@@ -746,7 +783,7 @@ module.exports = function registrarAsistencia({
     for (const p of pers) {
       const h = horarioDe(p, c);
       horarios[p.usuario] = h;
-      const t = { usuario: p.usuario, nombre: p.nombre || p.usuario, dias_lab: 0, asistidos: 0, faltas: 0, tardanzas: 0, min_tardanza: 0, min_trabajados: 0, sin_salida: 0, observadas: 0, salidas: 0, min_fuera: 0, saldo: 0, compensadas: 0, min_esperado: 0, min_falta: 0, dias_trab: 0, feriados: 0 };
+      const t = { usuario: p.usuario, nombre: p.nombre || p.usuario, dias_lab: 0, asistidos: 0, faltas: 0, tardanzas: 0, min_tardanza: 0, min_trabajados: 0, sin_salida: 0, observadas: 0, salidas: 0, min_fuera: 0, saldo: 0, compensadas: 0, min_esperado: 0, min_falta: 0, dias_trab: 0, feriados: 0, justificadas: 0, min_justificados: 0 };
       for (let f = desde; f <= hasta && f <= hoy; f = sumarDias(f, 1)) {
         const fer = feriados[f] || null;
         const hdBase = h[diaSemana(f)] || null;
@@ -777,12 +814,20 @@ module.exports = function registrarAsistencia({
         }
         if (ds && lab) { const antes = aMin(hd.salida) - minDelDia(ds); if (antes > 0) fila.min_salida_antes = antes; }
         // Saldo del día: trabajado − esperado (en día no laborable, todo es a favor)
+        const ju = just[p.usuario + '|' + f] || null;
+        if (ju) fila.justificacion = ju;
         if (fila.min_trabajados != null) {
           fila.saldo = fila.min_trabajados - minEsperados(hd);
-          if (fila.min_tardanza && fila.saldo >= 0) fila.tardanza_compensada = true;
+          // Permiso por horas: cancela la deuda del día (hasta esos minutos) y la tardanza no cuenta
+          if (ju && ju.minutos != null && lab) {
+            if (fila.saldo < 0) { const usa = Math.min(ju.minutos, -fila.saldo); fila.saldo += usa; fila.min_justificados = usa; }
+            if (fila.min_tardanza) fila.tardanza_justificada = true;
+          }
+          if (fila.min_tardanza && fila.saldo >= 0 && !fila.tardanza_justificada) fila.tardanza_compensada = true;
         }
         if (e && s) fila.estado = 'completo';
         else if (e && !s) fila.estado = f === hoy ? 'en_curso' : 'sin_salida';
+        else if (!e && lab && ju && ju.minutos == null) fila.estado = 'justificada';
         else if (!e && lab) fila.estado = (f === hoy && minAhora < aMin(hd.salida)) ? 'pendiente' : 'falta';
         else if (!e && !s && fer) fila.estado = 'feriado';
         else fila.estado = 'sin_entrada';
@@ -815,11 +860,14 @@ module.exports = function registrarAsistencia({
           }
         }
         filas.push(fila);
-        if (lab) t.dias_lab++;
+        if (lab && fila.estado !== 'justificada') t.dias_lab++;
+        if (fila.estado === 'justificada') { t.justificadas++; }
+        if (fila.min_justificados) t.min_justificados += fila.min_justificados;
         if (e) t.asistidos++;
         if (fila.estado === 'falta') t.faltas++;
         if (fila.estado === 'sin_salida') t.sin_salida++;
-        if (fila.min_tardanza && fila.tardanza_compensada) t.compensadas++;
+        if (fila.min_tardanza && fila.tardanza_justificada) { /* con permiso: no cuenta */ }
+        else if (fila.min_tardanza && fila.tardanza_compensada) t.compensadas++;
         else if (fila.min_tardanza) { t.tardanzas++; t.min_tardanza += fila.min_tardanza; }
         if (fila.saldo != null) { t.saldo += fila.saldo; t.min_esperado += fila.min_esperado; t.dias_trab++; }
         if (fila.estado === 'falta') t.min_falta += fila.min_esperado;
@@ -1186,6 +1234,52 @@ module.exports = function registrarAsistencia({
     catch (e) { res.status(500).json({ error: e.message }); }
   });
 
+  // ── Ausencias justificadas ──
+  app.get('/api/asistencia/admin/justificaciones', authAdmin, mAsis, async (req, res) => {
+    try {
+      await asegurarTablas();
+      const { desde, hasta } = rangoDe(req.query);
+      const usuario = recortar(req.query.usuario, 80) || null;
+      const [r] = await portalPool.query(
+        `SELECT j.id, j.usuario, p.nombre, DATE_FORMAT(j.desde,'%Y-%m-%d') AS desde, DATE_FORMAT(j.hasta,'%Y-%m-%d') AS hasta,
+           j.tipo, j.minutos, j.nota, j.creado_por
+         FROM asist_justificaciones j LEFT JOIN asist_personal p ON p.usuario=j.usuario
+         WHERE j.hasta >= ? AND j.desde <= ? ${usuario ? 'AND j.usuario=?' : ''} ORDER BY j.desde`,
+        usuario ? [desde, hasta, usuario] : [desde, hasta]);
+      res.json(r.map(x => ({ ...x, tipo_nombre: TIPOS_JUST[x.tipo] || 'Justificado' })));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/asistencia/admin/justificaciones', authAdmin, mAsis, async (req, res) => {
+    try {
+      await asegurarTablas();
+      const b = req.body || {};
+      if (!b.usuario) return res.status(400).json({ error: 'Elige el trabajador' });
+      if (!TIPOS_JUST[b.tipo]) return res.status(400).json({ error: 'Elige el tipo' });
+      if (!fechaValida(b.desde)) return res.status(400).json({ error: 'Fecha inválida' });
+      const hasta = fechaValida(b.hasta) ? b.hasta : b.desde;
+      if (hasta < b.desde) return res.status(400).json({ error: 'La fecha final es anterior a la inicial' });
+      if (sumarDias(b.desde, 366) < hasta) return res.status(400).json({ error: 'Rango demasiado largo' });
+      let minutos = null;
+      if (b.minutos != null && b.minutos !== '') {
+        minutos = Math.round(Number(b.minutos));
+        if (!(minutos > 0 && minutos <= 24 * 60)) return res.status(400).json({ error: 'Horas del permiso inválidas' });
+        if (hasta !== b.desde) return res.status(400).json({ error: 'Un permiso por horas es de un solo día' });
+      }
+      await fichaDe(b.usuario);
+      await portalPool.query(
+        `INSERT INTO asist_justificaciones (usuario, desde, hasta, tipo, minutos, nota, creado_por, creado_ts) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP())`,
+        [b.usuario, b.desde, hasta, b.tipo, minutos, recortar(b.nota, 300) || null, quien(req)]);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/asistencia/admin/justificaciones/eliminar', authAdmin, mAsis, async (req, res) => {
+    try {
+      await asegurarTablas();
+      await portalPool.query(`DELETE FROM asist_justificaciones WHERE id=?`, [Number((req.body || {}).id) || 0]);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   // ── Feriados ──
   app.get('/api/asistencia/admin/feriados', authAdmin, mAsis, async (req, res) => {
     try {
@@ -1258,7 +1352,7 @@ module.exports = function registrarAsistencia({
       };
       const hhmm = m => m == null ? '' : `${Math.floor(m / 60)}:${p2(m % 60)}`;
       const sgn = m => m == null ? '' : (m < 0 ? '-' : '+') + hhmm(Math.abs(m));
-      const ESTADO = { completo: 'Completo', en_curso: 'En curso', sin_salida: 'Sin salida', pendiente: 'Pendiente', falta: 'Falta', sin_entrada: 'Sin entrada', feriado: 'Feriado' };
+      const ESTADO = { completo: 'Completo', en_curso: 'En curso', sin_salida: 'Sin salida', pendiente: 'Pendiente', falta: 'Falta', sin_entrada: 'Sin entrada', feriado: 'Feriado', justificada: 'Justificada' };
       const DIAS = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
       const ws1 = wb.addWorksheet('Resumen');

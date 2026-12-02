@@ -125,7 +125,7 @@ tr:hover td{background:var(--hover)}
 .hist li.t-fuera .tx,.hist li.t-geocerca .tx{color:var(--fg-r)}
 .hist li.t-incierto .tx,.hist li.t-sin_senal .tx{color:var(--fg-warn)}
 .hist li.t-marca .tx{font-weight:600;color:var(--white)}
-.hist a,.obs a,#mapa-nota a{color:var(--accent)}
+.hist a,.obs a,#mapa-nota a,.saldo-card a{color:var(--accent)}
 #mapa-dia{height:300px;border-radius:12px;margin-top:10px;border:1px solid var(--border);display:none}
 /* Resumen mensual */
 .seg{display:inline-flex;border:1px solid var(--border);border-radius:10px;overflow:hidden}
@@ -207,8 +207,8 @@ details.dxd[open]>summary::before{content:'▾ '}
       <div id="rep-mes-res" style="margin-top:12px"></div>
     </div>
     <div class="card" id="rep-saldos-card">
-      <h3>Esta semana</h3>
-      <div class="desc">Saldo de la semana en curso y a qué hora debería salir el sábado para cuadrarla.</div>
+      <h3>Saldo de horas</h3>
+      <div class="desc">Semana y mes en curso, <b>total acumulado</b> por meses (lo que ve el trabajador) y a qué hora debería salir el sábado. Usa <b>saldar</b> cuando ya lo compensó o lo das por cerrado.</div>
       <div class="saldos" id="rep-saldos"></div>
     </div>
     <div class="card">
@@ -470,7 +470,7 @@ function pintarMiEstado(){
   $('mi-fecha').textContent=new Date(e.hoy+'T12:00:00Z').toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'});
   let txtH=!e.controlar?'Tu usuario no tiene control de asistencia.':(e.horario?'Tu horario de hoy: '+e.horario.entrada+' – '+e.horario.salida:(e.feriado?'Hoy es feriado ('+e.feriado+')':'Hoy no es día laborable'));
   const sd=e.saldo;
-  $('mi-horario').innerHTML=esc(txtH)+(sd?'<div style="margin-top:4px">Saldo · semana '+sgn(sd.semana)+' · mes '+sgn(sd.mes)+(sd.mes_anterior?' · '+MESES[+sd.mes_anterior_nombre.slice(5)-1]+' '+sgn(sd.mes_anterior):'')+'</div>'+
+  $('mi-horario').innerHTML=esc(txtH)+(sd?'<div style="margin-top:4px">'+(lineaTotal(sd,true)||'Saldo · semana '+sgn(sd.semana))+'</div>'+
     (sd.sabado&&sd.sabado.salida_sugerida!==sd.sabado.salida_base?'<div>Sábado: '+(sd.semana_lv<0?'quedarte':'puedes salir')+' hasta las <b>'+sd.sabado.salida_sugerida+'</b></div>':''):'');
   $('mi-ent').textContent=e.entrada?e.entrada.hora:'—';$('mi-ent-e').innerHTML=e.entrada?chipMarca(e.entrada.estado):'';
   $('mi-sal').textContent=e.salida?e.salida.hora:'—';$('mi-sal-e').innerHTML=e.salida?chipMarca(e.salida.estado):'';
@@ -584,7 +584,7 @@ async function cargarReporte(){
     pintarNumObs(d.observadas_pendientes);
     $('rep-saldos').innerHTML=(d.saldos||[]).map(x=>'<div class="saldo-card"><div class="nom">'+esc(x.nombre)+'</div>'+
       '<div class="lin"><span>Esta semana</span>'+sgn(x.semana)+'</div><div class="lin"><span>Este mes</span>'+sgn(x.mes)+'</div>'+
-      (x.mes_anterior!=null?'<div class="lin"><span>Cerró '+MESES[+x.mes_anterior_nombre.slice(5)-1]+' con</span>'+sgn(x.mes_anterior)+'</div>':'')+
+      ((x.meses||[]).length||x.ajustes?'<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);font-size:12.5px">Total: '+lineaTotal(x)+(x.total<0?' <a href="#" onclick="saldarTotal(\''+esc(x.usuario)+'\','+x.total+');return false">saldar</a>':'')+'</div>':'')+
       (x.sabado?'<div class="lin"><span>Sábado '+x.sabado.fecha.slice(8)+'/'+x.sabado.fecha.slice(5,7)+'</span><span>sale <b>'+x.sabado.salida_sugerida+'</b>'+(x.sabado.salida_sugerida!==x.sabado.salida_base?' <span class="sub">(normal '+x.sabado.salida_base+')</span>':'')+'</span></div>':'')+
       '</div>').join('')||'<div class="vacio">Sin datos</div>';
     let JL=[];try{JL=await api('/api/asistencia/admin/justificaciones?'+qsRango()+'&usuario='+encodeURIComponent($('rep-usuario').value));}catch(e){}
@@ -593,6 +593,21 @@ async function cargarReporte(){
     $('rep-det').innerHTML=d.filas.map((f,i)=>tarjetaDia(f,i)).join('')||'<div class="vacio">Sin datos en el rango</div>';
   }catch(e){$('rep-det').innerHTML='<div class="vacio">'+esc(e.message)+'</div>';}
 }
+// ── Total acumulado (compacto): "Debe 2 h 05 min · nov −0:57 · dic −1:08" ──
+const mesCorto=m=>MESES[+m.slice(5)-1].slice(0,3);
+function lineaTotal(x,yo){
+  if(!x||(!x.total&&!(x.meses||[]).length&&!x.ajustes))return '';
+  const tot=x.total<0?'<b class="neg">'+(yo?'Debes':'Debe')+' '+durLargo(x.total)+'</b>':x.total>0?'<b class="pos">'+(yo?'Tienes':'Tiene')+' '+durLargo(x.total)+' a favor</b>':'<b>'+(yo?'Estás':'Está')+' al día</b>';
+  const det=(x.meses||[]).map(m=>mesCorto(m.mes)+(m.en_curso?' (en curso)':'')+' '+sgn(m.saldo)).concat(x.ajustes?['ajuste '+sgn(x.ajustes)]:[]);
+  return tot+(det.length?' <span class="sub">· '+det.join(' · ')+'</span>':'');
+}
+async function saldarTotal(usuario,total){
+  const m=prompt('Ajustar el total acumulado.\nEscribe los MINUTOS que ya compensó o que das por saldados (ej. 120 = 2 h).\nPara dejarlo en 0 deja el número tal cual:',String(-total));
+  if(m===null)return;const n=Math.round(Number(m));if(!n)return toast('Número inválido',true);
+  const nota=prompt('Motivo (opcional):','Compensado')||'';
+  try{await api('/api/asistencia/admin/ajustes',{usuario,minutos:n,nota});toast('Saldo ajustado');cargarReporte();}catch(e){toast(e.message,true);}
+}
+
 // ── Justificar ausencia ──
 const fmtF=f=>f.slice(8)+'/'+f.slice(5,7);
 let MODO_JU='dia';

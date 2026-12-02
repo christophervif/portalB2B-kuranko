@@ -511,9 +511,6 @@ function vista(v) {
   try { localStorage.setItem('promo_vista', v); } catch (e) {}
   if (v === 'camp') cpCargar();
   if (v === 'crear' && CFG && !BORR) crListarBorr();
-  // Mientras estás en Crear campaña sin una abierta, la lista de campañas en preparación se actualiza sola
-  clearInterval(window._borrInt);
-  if (v === 'crear') window._borrInt = setInterval(() => { if (!BORR && !CR) crListarBorr(); }, 10000);
   if (v === 'desc') { dPintar(); tPintar(); }
   clearInterval(window._lkInt);
   if (v === 'links') { lkCargar(); window._lkInt = setInterval(lkCargar, 20000); }

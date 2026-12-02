@@ -359,6 +359,7 @@ function leerHorario(id){
 const hoyLima=()=>new Date(Date.now()+OFFSET-5*3600e3).toISOString().slice(0,10);
 const sumarDias=(f,n)=>{const d=new Date(f+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
 const DIAS=['','Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 const ESTADOS={completo:['Completo','ok'],en_curso:['En curso','neu'],sin_salida:['Sin salida','warn'],pendiente:['Pendiente','neu'],falta:['Falta','bad'],sin_entrada:['Sin entrada','warn'],feriado:['Feriado','neu']};
 const chipEstado=e=>{const x=ESTADOS[e]||[e,'neu'];return '<span class="chip '+x[1]+'">'+x[0]+'</span>';};
 const chipMarca=e=>e==='observada'?'<span class="chip warn">observada</span>':e==='rechazada'?'<span class="chip bad">rechazada</span>':e==='manual'?'<span class="chip neu">manual</span>':e==='aprobada'?'<span class="chip ok">aprobada</span>':'';
@@ -419,7 +420,7 @@ function pintarMiEstado(){
   $('mi-fecha').textContent=new Date(e.hoy+'T12:00:00Z').toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'});
   let txtH=!e.controlar?'Tu usuario no tiene control de asistencia.':(e.horario?'Tu horario de hoy: '+e.horario.entrada+' – '+e.horario.salida:(e.feriado?'Hoy es feriado ('+e.feriado+')':'Hoy no es día laborable'));
   const sd=e.saldo;
-  $('mi-horario').innerHTML=esc(txtH)+(sd?'<div style="margin-top:4px">Saldo · semana '+sgn(sd.semana)+' · mes '+sgn(sd.mes)+'</div>'+
+  $('mi-horario').innerHTML=esc(txtH)+(sd?'<div style="margin-top:4px">Saldo · semana '+sgn(sd.semana)+' · mes '+sgn(sd.mes)+(sd.mes_anterior?' · '+MESES[+sd.mes_anterior_nombre.slice(5)-1]+' '+sgn(sd.mes_anterior):'')+'</div>'+
     (sd.sabado&&sd.sabado.salida_sugerida!==sd.sabado.salida_base?'<div>Sábado: '+(sd.semana_lv<0?'quedarte':'puedes salir')+' hasta las <b>'+sd.sabado.salida_sugerida+'</b></div>':''):'');
   $('mi-ent').textContent=e.entrada?e.entrada.hora:'—';$('mi-ent-e').innerHTML=e.entrada?chipMarca(e.entrada.estado):'';
   $('mi-sal').textContent=e.salida?e.salida.hora:'—';$('mi-sal-e').innerHTML=e.salida?chipMarca(e.salida.estado):'';
@@ -456,7 +457,7 @@ $('btn-marcar').onclick=async()=>{
   try{
     const body={equipo:idEquipo(),equipo_nombre:nombreEquipo()};
     // Si ya está en la red del local no hace falta GPS (cero batería, cero permisos)
-    if(!ESTADO.solo_equipos&&!ESTADO.ip_local&&ESTADO.hay_sedes){
+    if(!ESTADO.solo_equipos&&!ESTADO.equipo_autorizado&&!ESTADO.ip_local&&ESTADO.hay_sedes){
       b.textContent='Obteniendo ubicación…';
       const u=await pedirUbicacion();
       if(u.gps)body.gps=u.gps;else body.gps_error=u.error;
@@ -517,6 +518,7 @@ async function cargarReporte(){
     pintarNumObs(d.observadas_pendientes);
     $('rep-saldos').innerHTML=(d.saldos||[]).map(x=>'<div class="saldo-card"><div class="nom">'+esc(x.nombre)+'</div>'+
       '<div class="lin"><span>Esta semana</span>'+sgn(x.semana)+'</div><div class="lin"><span>Este mes</span>'+sgn(x.mes)+'</div>'+
+      (x.mes_anterior!=null?'<div class="lin"><span>Cerró '+MESES[+x.mes_anterior_nombre.slice(5)-1]+' con</span>'+sgn(x.mes_anterior)+'</div>':'')+
       (x.sabado?'<div class="lin"><span>Sábado '+x.sabado.fecha.slice(8)+'/'+x.sabado.fecha.slice(5,7)+'</span><span>sale <b>'+x.sabado.salida_sugerida+'</b>'+(x.sabado.salida_sugerida!==x.sabado.salida_base?' <span class="sub">(normal '+x.sabado.salida_base+')</span>':'')+'</span></div>':'')+
       '</div>').join('')||'<div class="vacio">Sin datos</div>';
     $('rep-tot').innerHTML=d.totales.map(t=>'<tr><td><b>'+esc(t.nombre)+'</b></td><td class="num">'+t.asistidos+' / '+t.dias_lab+'</td><td class="num">'+(t.faltas?'<span class="chip bad">'+t.faltas+'</span>':'0')+'</td><td class="num">'+(t.tardanzas?'<span class="chip warn">'+t.tardanzas+'</span>':'0')+(t.compensadas?'<div class="sub">'+t.compensadas+' compensada'+(t.compensadas>1?'s':'')+'</div>':'')+'</td><td class="num">'+t.min_tardanza+'</td><td class="num">'+t.sin_salida+'</td><td class="num">'+hhmm(t.min_trabajados)+'</td><td class="num">'+t.observadas+'</td><td class="num">'+(t.salidas?'<span class="chip warn">'+t.salidas+' · '+hhmm(t.min_fuera)+'</span>':'<span class="sub">—</span>')+'</td><td class="num">'+sgn(t.saldo)+'</td></tr>').join('')||'<tr><td colspan="10" class="vacio">No hay personal controlado</td></tr>';

@@ -310,12 +310,17 @@ module.exports = function registrarAsistencia({
     const ferSab = await feriadosEntre(sumarDias(lunes, 5), sumarDias(lunes, 5));
     const out = {};
     r.totales.forEach(t => { out[t.usuario] = { usuario: t.usuario, nombre: t.nombre, semana: 0, mes: 0, dias_semana: 0 }; });
+    // Saldo con que cerró el mes anterior (solo informativo: el saldo se reinicia cada mes)
+    const mesAntIni = sumarDias(mes1, -1).slice(0, 8) + '01', mesAntFin = sumarDias(mes1, -1);
+    const ra = await construirResumen(mesAntIni, mesAntFin, { usuario, conActividad: false });
+    const ant = {}; ra.totales.forEach(t => { ant[t.usuario] = t; });
     r.filas.forEach(f => {
       if (f.saldo == null) return;
       const o = out[f.usuario]; if (!o) return;
       if (f.fecha >= lunes) { o.semana += f.saldo; o.dias_semana++; if (f.dia !== 6) o.semana_lv = (o.semana_lv || 0) + f.saldo; }
       if (f.fecha >= mes1) o.mes += f.saldo;
     });
+    Object.values(out).forEach(o => { const a = ant[o.usuario]; o.mes_anterior = a ? a.saldo : null; o.mes_anterior_nombre = mesAntIni.slice(0, 7); });
     // Sábado de esta semana: a qué hora debería salir para cuadrar la semana
     const sab = sumarDias(lunes, 5);
     for (const t of r.totales) {
@@ -398,6 +403,9 @@ module.exports = function registrarAsistencia({
         if (!eq || !parsearEquipos(c.equipos_marcado).some(x => x.id === eq))
           return res.status(403).json({ error: ERROR_EQUIPO, codigo: 'equipo_no_autorizado' });
       }
+      // Una computadora autorizada de la tienda siempre vale (aunque cambie el wifi/IP y aunque
+      // el modo "solo computadoras" esté apagado): no pide GPS ni queda observada por el equipo.
+      const pcTienda = soloEquipos || (!!equipoValido(b0.equipo) && parsearEquipos(c.equipos_marcado).some(x => x.id === b0.equipo));
 
       let tipo;
       if (!marcas.entrada) tipo = 'entrada';
@@ -418,11 +426,11 @@ module.exports = function registrarAsistencia({
       const sedeIp = sedes.find(s => s.ips.includes(ip));
       if (sedeIp) { metodo = 'ip'; sedeId = sedeIp.id; }
       // Equipo autorizado: ya prueba que está en la tienda (no se pide GPS ni se observa)
-      if (soloEquipos && !sedeIp) { metodo = 'equipo'; sedeId = sedes[0] ? sedes[0].id : null; }
+      if (pcTienda && !sedeIp) { metodo = 'equipo'; sedeId = sedes[0] ? sedes[0].id : null; }
 
       // 2) GPS (se guarda siempre que venga, aunque la IP ya valide)
       const g = b.gps;
-      if (soloEquipos) { /* no aplica */ }
+      if (pcTienda) { /* computadora autorizada de la tienda: no hace falta GPS */ }
       else if (g && isFinite(g.lat) && isFinite(g.lng) && Math.abs(g.lat) <= 90 && Math.abs(g.lng) <= 180) {
         lat = Number(g.lat); lng = Number(g.lng); prec = isFinite(g.precision) ? Math.round(g.precision) : null;
         const conCoord = sedes.filter(s => s.lat != null && s.lng != null);
@@ -444,7 +452,7 @@ module.exports = function registrarAsistencia({
       // 3) Equipo registrado (en modo "solo computadoras autorizadas" ya se validó arriba)
       const equipo = equipoValido(b.equipo);
       const equipos = parsearEquipos(p.equipos);
-      if (soloEquipos) { /* equipo compartido de la tienda: no se liga al trabajador */ }
+      if (pcTienda) { /* equipo compartido de la tienda: no se liga al trabajador */ }
       else if (!equipo) motivos.push('Equipo sin identificar');
       else if (!equipos.some(e => e.id === equipo)) {
         if (equipos.length < MAX_EQUIPOS) {

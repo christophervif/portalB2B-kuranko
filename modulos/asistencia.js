@@ -746,7 +746,7 @@ module.exports = function registrarAsistencia({
     for (const p of pers) {
       const h = horarioDe(p, c);
       horarios[p.usuario] = h;
-      const t = { usuario: p.usuario, nombre: p.nombre || p.usuario, dias_lab: 0, asistidos: 0, faltas: 0, tardanzas: 0, min_tardanza: 0, min_trabajados: 0, sin_salida: 0, observadas: 0, salidas: 0, min_fuera: 0, saldo: 0, compensadas: 0 };
+      const t = { usuario: p.usuario, nombre: p.nombre || p.usuario, dias_lab: 0, asistidos: 0, faltas: 0, tardanzas: 0, min_tardanza: 0, min_trabajados: 0, sin_salida: 0, observadas: 0, salidas: 0, min_fuera: 0, saldo: 0, compensadas: 0, min_esperado: 0, min_falta: 0, dias_trab: 0, feriados: 0 };
       for (let f = desde; f <= hasta && f <= hoy; f = sumarDias(f, 1)) {
         const fer = feriados[f] || null;
         const hdBase = h[diaSemana(f)] || null;
@@ -768,7 +768,8 @@ module.exports = function registrarAsistencia({
             ...explicarMotivos(sa && sa.motivos).map(x => ({ marca: 'salida', texto: x, estado: sa.estado, por: sa.revisado_por }))],
           notas: [en && en.nota_trabajador, sa && sa.nota_trabajador].filter(Boolean).join(' · '),
           min_trabajados: de && ds ? Math.max(0, Math.round((ds - de) / 60000)) : null,
-          min_tardanza: 0, min_salida_antes: 0, estado: ''
+          min_tardanza: 0, min_salida_antes: 0, estado: '',
+          min_esperado: minEsperados(hd)
         };
         if (de && lab) {
           const tarde = minDelDia(de) - aMin(hd.entrada);
@@ -820,7 +821,9 @@ module.exports = function registrarAsistencia({
         if (fila.estado === 'sin_salida') t.sin_salida++;
         if (fila.min_tardanza && fila.tardanza_compensada) t.compensadas++;
         else if (fila.min_tardanza) { t.tardanzas++; t.min_tardanza += fila.min_tardanza; }
-        if (fila.saldo != null) t.saldo += fila.saldo;
+        if (fila.saldo != null) { t.saldo += fila.saldo; t.min_esperado += fila.min_esperado; t.dias_trab++; }
+        if (fila.estado === 'falta') t.min_falta += fila.min_esperado;
+        if (fila.estado === 'feriado') t.feriados++;
         if (fila.min_trabajados) t.min_trabajados += fila.min_trabajados;
         if (fila.observada) t.observadas++;
       }

@@ -130,10 +130,7 @@ function precioPromo(it, o) {
   if (!(lista > 0)) { res.motivo = 'sin_precio'; return res; }
   if (!(costo > 0)) { res.motivo = 'sin_costo'; return res; }
   const dt = Math.min(90, Math.max(0, Number(o.desc_tienda) || 0));
-  // Piso normal: costo promedio de los 2 lotes ÷ (1 − desc. tiendas), pero NUNCA bajo el costo del lote más caro
-  //  (así ninguna unidad se vende al público bajo su costo). A costo: el lote más caro.
-  const cmax = Math.max(costo, Number(it.costo_max) || 0);
-  const piso = o.a_costo ? arriba(cmax) : Math.max(arriba(costo / (1 - dt / 100)), arriba(cmax));
+  const piso = o.a_costo ? arriba(Math.max(costo, Number(it.costo_max) || 0)) : arriba(costo / (1 - dt / 100));
   res.piso = piso;
   res.desc_max = Math.max(0, Math.floor((1 - piso / lista) * 1000) / 10);
   if (piso >= lista) { res.motivo = 'sin_margen'; return res; }
@@ -165,14 +162,6 @@ function precioFijo(lista, cb, descTienda, aCosto, manual, perdida) {
   const precio = Math.max(arriba(Number(manual) || 0), p.piso);
   if (precio >= lista) return null;
   return { precio, piso: p.piso, desc_real: Math.round((1 - precio / lista) * 1000) / 10 };
-}
-
-// LIQUIDACIÓN: la tienda/taller paga el PVP oferta (sin su descuento). Pasa si está a costo, o si con el descuento
-//  a tiendas el precio taller quedaría bajo el costo del lote más caro de los 2 (regla del usuario, 2 dic 2026).
-function esLiquidacion(precio, aCosto, descTienda, costoMax) {
-  if (aCosto) return true;
-  const p = Number(precio) || 0, cm = Number(costoMax) || 0;
-  return p > 0 && cm > 0 && p * (1 - (Number(descTienda) || 0) / 100) < cm - 0.005;
 }
 
 // ── Reglas por antigüedad del lote más antiguo (las definieron los vendedores) ──
@@ -542,10 +531,6 @@ Productos: ${JSON.stringify(lote)}`;
         x.entra = false; x.requiere_confirmar = true;
         x.motivo_txt = `⚠ −${x.desc_real} % supera el tope de seguridad (${TOPE_SEGURIDAD} %): confírmalo si es correcto`;
       }
-      // Por las reglas de hoy no le toca oferta (lote nuevo o se vende bien): sirve para sugerir que salga al repetir una campaña
-      x.regla_no = t.idx < 0;
-      if (x.regla_no) x.regla_txt = t.motivo === 'muy_nuevo' ? `El lote más antiguo tiene ${t.meses ?? '—'} meses (menos que el primer tramo)`
-        : `Se vende bien (vendió hace ${x.dias_sin_venta} d y se agota en ${x.meses_para_agotar} meses)`;
       delete x.tramo_info; delete x.ventas_mes;
     });
     // SKUs que ya están en otra campaña (por aprobar, programada o activa)
@@ -565,15 +550,13 @@ Productos: ${JSON.stringify(lote)}`;
           x.base_desc = Number(p.lista) > 0 ? Math.round((1 - Number(p.precio) / Number(p.lista)) * 1000) / 10 : Number(p.desc_pct);
           x.base_manual = p.precio_manual != null; x.base_a_costo = !!Number(p.a_costo);
           x.base_precio = Number(p.precio_manual != null ? p.precio_manual : p.precio) || null;
-          if (x.regla_no) descartados.push({ vid: x.vid, sku: x.sku, nombre: x.nombre, motivo: x.regla_txt, regla: true });
-          else if (!x.entra) descartados.push({ vid: x.vid, sku: x.sku, nombre: x.nombre, motivo: x.motivo_txt || x.razon || 'Sin descuento posible' });
+          if (!x.entra) descartados.push({ sku: x.sku, nombre: x.nombre, motivo: x.motivo_txt || x.razon || 'Sin descuento posible' });
         });
         const hay = new Set(items.map(x => Number(x.vid)));
         bi.filter(i => !hay.has(Number(i.vid))).forEach(i => descartados.push({ sku: i.sku, nombre: i.nombre, motivo: 'Sin stock disponible (o ya no está activo)' }));
         base = { id: bc.id, nombre: bc.nombre, marca: bc.marca, estado: bc.estado, skus: bi.length, siguen: items.filter(x => x.en_base && x.entra).length };
       }
     }
-    items.forEach(x => { x.liquidacion = x.precio != null && esLiquidacion(x.precio, x.a_costo, descTienda, x.costo_max); });
     // Supervisores sin 'rentabilidad': sin costos (el piso sí, para saber hasta dónde se puede bajar)
     if (opc.sinCostos) items.forEach(x => {
       x.piso_ref = x.a_costo ? null : x.piso;
@@ -839,8 +822,7 @@ Productos: ${JSON.stringify(lote)}`;
       const ord = D.lotes.slice().sort((a, b) => (new Date(a.entrada || 0) - new Date(b.entrada || 0)) || (a.id - b.id));
       const total = disp[it.vid] || 0;
       if (!ord.length || !total) return;
-      const cbA = costoBase(D.lotes);
-      const precio = Number(it.precio), liq = esLiquidacion(precio, !!Number(it.a_costo), it.desc_tienda, cbA ? cbA.costo_max : it.costo_max);
+      const precio = Number(it.precio), liq = !!Number(it.a_costo);
       const stockOferta = Math.min(Number(ord[0].qty) || 0, total);
       let siguiente = null;
       const resto = ord.slice(1);
@@ -848,20 +830,13 @@ Productos: ${JSON.stringify(lote)}`;
         const cbN = costoBase(resto);
         const edad = resto[0].entrada ? Math.floor((ahora - new Date(resto[0].entrada).getTime()) / DIA) : null;
         const t = tramoDe({ edad_dias: edad }, R, true);
-        if (!cbN) siguiente = { sale: true };
-        else if (it.precio_manual != null) {
-          // Precio a mano: en el lote siguiente se mantiene (sube solo si el nuevo mínimo lo supera); a pérdida, fijo
-          const f = precioFijo(it.lista, cbN, it.desc_tienda, liq, it.precio_manual, !!Number(it.perdida_ok));
-          const lN = f && esLiquidacion(f.precio, !!Number(it.a_costo), it.desc_tienda, cbN.costo_max);
-          siguiente = f ? { precio: f.precio, tu_precio: tienda(f.precio, lN, it.desc_tienda), unidades: Math.min(Number(resto[0].qty) || 0, total - stockOferta), liquidacion: lN } : { sale: true };
-        } else if (t.idx < 0) siguiente = { sale: true };
+        if (t.idx < 0 || !cbN) siguiente = { sale: true };
         else {
           const aC = liq && t.tipo === 'costo';
           const dN = Math.min(Number(it.desc_pct), t.tipo === 'pct' ? t.desc : 95);
           const pN = precioPromo({ lista: it.lista, costo_base: cbN.costo, costo_max: cbN.costo_max }, { desc_pct: dN, desc_tienda: it.desc_tienda, a_costo: aC });
           if (pN.precio == null || (pN.desc_real > TOPE_SEGURIDAD && !Number(it.extremo_ok))) siguiente = { sale: true };
-          else { const lN = esLiquidacion(pN.precio, aC, it.desc_tienda, cbN.costo_max);
-            siguiente = { precio: pN.precio, tu_precio: tienda(pN.precio, lN, it.desc_tienda), unidades: Math.min(Number(resto[0].qty) || 0, total - stockOferta), liquidacion: lN }; }
+          else siguiente = { precio: pN.precio, tu_precio: tienda(pN.precio, aC, it.desc_tienda), unidades: Math.min(Number(resto[0].qty) || 0, total - stockOferta), liquidacion: aC };
         }
       }
       out.items.push({
@@ -940,14 +915,14 @@ Productos: ${JSON.stringify(lote)}`;
     const wd = wb.addWorksheet('Detalle');
     const n = cabeceraExcel(wd, titulo, [['Marca', marca], ...extraCab], 11);
     const cols = [['SKU', 18], ['Nombre', 46], ['Precio lista', 12], ['Oferta antes', 12], ['Precio oferta', 13], ['Desc. %', 9],
-      ['Tramo', 26], ['Piso (S/)', 11], ['Costo base 2 lotes (S/)', 16], ['Días en almacén', 13], ['Meses sin venta', 12], ['Capital (S/)', 13], ['Liquidación (tienda paga PVP oferta)', 16], ['Razón', 40], ['Estado', 12]];
+      ['Tramo', 26], ['Piso (S/)', 11], ['Costo base 2 lotes (S/)', 16], ['Días en almacén', 13], ['Meses sin venta', 12], ['Capital (S/)', 13], ['A costo', 8], ['Razón', 40], ['Estado', 12]];
     cols.forEach((c, i) => wd.getColumn(i + 1).width = c[1]);
     const hr = wd.addRow(cols.map(c => c[0])); hr.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     hr.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF000726' } };
     filas.forEach(x => wd.addRow([x.sku, x.nombre, Number(x.lista), x.oferta_actual ?? x.oferta_original ?? null, Number(x.precio),
       x.desc_real ?? (x.lista ? Math.round((1 - x.precio / x.lista) * 1000) / 10 : null), x.tramo || '', x.piso != null ? Number(x.piso) : null,
       x.costo_base != null ? Number(x.costo_base) : null, x.edad_dias ?? null, x.dias_sin_venta == null ? null : x.dias_sin_venta >= NUNCA ? 'nunca' : Math.round(x.dias_sin_venta / 30.4375 * 10) / 10, x.capital ?? null,
-      x.liquidacion || x.a_costo ? (x.a_costo ? 'Sí (a costo)' : 'Sí') : '', x.razon || '', x.estado || '']));
+      x.a_costo ? 'Sí' : '', x.razon || '', x.estado || '']));
     [3, 4, 5, 8, 9, 12].forEach(c => wd.getColumn(c).numFmt = '#,##0.00');
     wd.views = [{ state: 'frozen', ySplit: n + 1 }];
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -1024,7 +999,6 @@ Productos: ${JSON.stringify(lote)}`;
     try {
       const c = await campana(req.params.id);
       const [items] = await portalPool.query(`SELECT * FROM promo_items WHERE campana_id=? ORDER BY estado, nombre`, [c.id]);
-      items.forEach(i => { i.liquidacion = esLiquidacion(i.precio, !!Number(i.a_costo), c.desc_tienda, i.costo_max); });
       const [lg] = await portalPool.query(`SELECT * FROM promo_log WHERE campana_id=? ORDER BY id DESC LIMIT 300`, [c.id]);
       res.json({ campana: c, items: veCostos(req) ? items : items.map(sinCostos), log: lg, rol: esMaestro(req) ? 'maestro' : 'editor' });
     } catch (e) { err(res, e); }
@@ -1034,7 +1008,6 @@ Productos: ${JSON.stringify(lote)}`;
       const c = await campana(req.params.id);
       const [items] = await portalPool.query(`SELECT * FROM promo_items WHERE campana_id=? AND estado IN ('pendiente','activo','restaurado') ORDER BY nombre`, [c.id]);
       const f = d => new Date(new Date(d).getTime() + TZ_LIMA * 3600e3).toISOString().slice(0, 10);
-      items.forEach(i => { i.liquidacion = esLiquidacion(i.precio, !!Number(i.a_costo), c.desc_tienda, i.costo_max); });
       await excelPrecios(res, c.nombre, c.marca, veCostos(req) ? items : items.map(sinCostos), [['Del', f(c.inicio)], ['Al', f(c.fin)], ['Estado', c.estado], ['Descuento a tiendas', Number(c.desc_tienda) + '%']]);
     } catch (e) { err(res, e); }
   });
@@ -1099,36 +1072,6 @@ Productos: ${JSON.stringify(lote)}`;
       await log(c.id, it.vid, nuevo > actual ? 'subir' : 'bajar', actual, nuevo, 'Por ' + ((req.admin && req.admin.usuario) || '—'));
       cacheOfertas = null;
       res.json({ ok: true, precio: nuevo });
-    } catch (e) { err(res, e); }
-  });
-  // Quitar el precio a mano: vuelve al % que le toca HOY por antigüedad (sin precio fijo, sin a costo ni a pérdida).
-  //  Si baja el precio, solo el maestro (como cualquier bajada).
-  app.post('/api/promo-campanas/:id/automatico/:vid', ...ver, async (req, res) => {
-    try {
-      const c = await campana(req.params.id);
-      if (!['por_aprobar', 'programada', 'activa'].includes(c.estado)) return res.status(400).json({ error: 'La campaña ya terminó' });
-      const [[it]] = await portalPool.query(`SELECT * FROM promo_items WHERE campana_id=? AND vid=? AND estado IN ('activo','pendiente')`, [c.id, Number(req.params.vid)]);
-      if (!it) return res.status(404).json({ error: 'Ese SKU no está activo en la campaña' });
-      const x = (await datosMarca(c.marca)).find(d => Number(d.vid) === Number(it.vid));
-      if (!x) return res.status(400).json({ error: 'Sin stock o sin datos del SKU' });
-      const R = await reglas(), t = tramoDe(x, R);
-      if (t.idx < 0) return res.status(400).json({ error: `Por las reglas de hoy no le toca oferta (${t.motivo === 'muy_nuevo' ? 'lote nuevo' : 'se vende bien'}). Si no lo quieres a mano, usa "Quitar".` });
-      const desc = t.tipo === 'pct' ? t.desc : 95;
-      const p = precioPromo({ lista: it.lista, costo_base: x.costo_base, costo_max: x.costo_max }, { desc_pct: desc, desc_tienda: c.desc_tienda, a_costo: false });
-      if (p.precio == null) return res.status(400).json({ error: MOTIVO_TXT[p.motivo] || 'Sin descuento posible' });
-      const actual = Number(it.precio);
-      if (p.precio < actual - 0.005 && !esMaestro(req))
-        return res.status(403).json({ error: `En automático bajaría a S/ ${p.precio}: solo el administrador puede bajar precios.` });
-      if (p.desc_real > TOPE_SEGURIDAD && !Number(it.extremo_ok) && !(esMaestro(req) && req.body && req.body.confirmar_tope))
-        return res.status(409).json({ error: `En automático queda en −${p.desc_real} %, sobre el tope (${TOPE_SEGURIDAD} %). Confírmalo.`, requiere_confirmar: esMaestro(req) });
-      if (it.estado === 'activo' && Math.abs(p.precio - actual) >= 0.005 && !(await escribirOferta(it.vid, p.precio, it.precio)))
-        return res.status(409).json({ error: 'La oferta de ese SKU fue cambiada por otra persona; no se tocó' });
-      await portalPool.query(`UPDATE promo_items SET precio=?, piso=?, desc_pct=?, precio_manual=NULL, a_costo=0, perdida_ok=0, tramo=?,
-          razon=?, extremo_ok = GREATEST(extremo_ok, ?) WHERE id=?`,
-        [p.precio, p.piso, desc, String(t.etiqueta || '').slice(0, 80), 'Automático (antes a mano) · ' + quien(req), req.body && req.body.confirmar_tope ? 1 : 0, it.id]);
-      await log(c.id, it.vid, 'automatico', actual, p.precio, 'Por ' + quien(req));
-      cacheOfertas = null;
-      res.json({ ok: true, precio: p.precio, desc_real: p.desc_real });
     } catch (e) { err(res, e); }
   });
   app.post('/api/promo-campanas/:id/aplicar', ...mw, async (req, res) => {
@@ -1277,4 +1220,4 @@ Productos: ${JSON.stringify(lote)}`;
   return { prepararTablas, revisar, ofertasVigentes, limpiarCache: () => { cacheOfertas = null; } };
 };
 
-module.exports._test = { esLiquidacion, FACTOR_COSTO, arriba, costoBase, precioFijo, depurarLotes, precioPromo, tramoDe, leerReglas, REGLAS_DEF, fechaLima, NUNCA };
+module.exports._test = { FACTOR_COSTO, arriba, costoBase, precioFijo, depurarLotes, precioPromo, tramoDe, leerReglas, REGLAS_DEF, fechaLima, NUNCA };

@@ -198,6 +198,7 @@ details.dxd[open]>summary::before{content:'▾ '}
         <button class="btn" onclick="cargarReporte()">Ver</button>
         <button class="btn btn-sec" onclick="descargarExcel()">⬇ Excel</button>
         <button class="btn btn-sec" onclick="abrirManual()">+ Marca manual</button>
+        <button class="btn btn-sec" onclick="abrirJust()">+ Justificar ausencia</button>
       </div>
     </div>
     <div class="card">
@@ -318,6 +319,30 @@ details.dxd[open]>summary::before{content:'▾ '}
   </div>
 </div>
 
+<!-- Modal: justificar ausencia -->
+<div class="modal" id="modal-just">
+  <div class="caja">
+    <h3 style="margin-bottom:6px">Justificar ausencia</h3>
+    <div class="desc" style="margin-bottom:10px">Descanso médico, permiso, vacaciones… No cuenta como falta y <b>no hay que compensarlo</b>.</div>
+    <div class="fila">
+      <label class="f" style="flex:1">Trabajador<select id="ju-usuario"></select></label>
+      <label class="f">Tipo<select id="ju-tipo"><option value="medico">Descanso médico</option><option value="permiso">Permiso</option><option value="vacaciones">Vacaciones</option><option value="licencia">Licencia</option><option value="otro">Otro</option></select></label>
+    </div>
+    <div class="seg" style="margin-top:12px"><button id="ju-m-dia" class="on" onclick="modoJust('dia')">Día(s) completo(s)</button><button id="ju-m-horas" onclick="modoJust('horas')">Solo unas horas</button></div>
+    <div class="fila" style="margin-top:10px">
+      <label class="f">Desde<input type="date" id="ju-desde"></label>
+      <label class="f" id="ju-f-hasta">Hasta<input type="date" id="ju-hasta"></label>
+      <label class="f" id="ju-f-horas" style="display:none">Horas con permiso<input type="time" id="ju-horas" value="02:00"></label>
+    </div>
+    <div class="sub" id="ju-ayuda" style="margin-top:6px">Esos días no se exigen horas ni cuentan como falta.</div>
+    <label class="f" style="margin-top:10px">Nota (opcional)<textarea id="ju-nota" rows="2" placeholder="Ej.: descanso médico del Dr. Pérez, 2 días"></textarea></label>
+    <div class="fila" style="margin-top:12px;justify-content:flex-end">
+      <button class="btn btn-sec" onclick="$('modal-just').style.display='none'">Cancelar</button>
+      <button class="btn" onclick="guardarJust()">Guardar</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modal: marca manual -->
 <div class="modal" id="modal-manual">
   <div class="caja">
@@ -385,7 +410,7 @@ const hoyLima=()=>new Date(Date.now()+OFFSET-5*3600e3).toISOString().slice(0,10)
 const sumarDias=(f,n)=>{const d=new Date(f+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
 const DIAS=['','Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
 const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
-const ESTADOS={completo:['Completo','ok'],en_curso:['En curso','neu'],sin_salida:['Sin salida','warn'],pendiente:['Pendiente','neu'],falta:['Falta','bad'],sin_entrada:['Sin entrada','warn'],feriado:['Feriado','neu']};
+const ESTADOS={completo:['Completo','ok'],en_curso:['En curso','neu'],sin_salida:['Sin salida','warn'],pendiente:['Pendiente','neu'],falta:['Falta','bad'],sin_entrada:['Sin entrada','warn'],feriado:['Feriado','neu'],justificada:['Justificada','ok']};
 const chipEstado=e=>{const x=ESTADOS[e]||[e,'neu'];return '<span class="chip '+x[1]+'">'+x[0]+'</span>';};
 const chipMarca=e=>e==='observada'?'<span class="chip warn">observada</span>':e==='rechazada'?'<span class="chip bad">rechazada</span>':e==='manual'?'<span class="chip neu">manual</span>':e==='aprobada'?'<span class="chip ok">aprobada</span>':'';
 
@@ -562,15 +587,41 @@ async function cargarReporte(){
       (x.mes_anterior!=null?'<div class="lin"><span>Cerró '+MESES[+x.mes_anterior_nombre.slice(5)-1]+' con</span>'+sgn(x.mes_anterior)+'</div>':'')+
       (x.sabado?'<div class="lin"><span>Sábado '+x.sabado.fecha.slice(8)+'/'+x.sabado.fecha.slice(5,7)+'</span><span>sale <b>'+x.sabado.salida_sugerida+'</b>'+(x.sabado.salida_sugerida!==x.sabado.salida_base?' <span class="sub">(normal '+x.sabado.salida_base+')</span>':'')+'</span></div>':'')+
       '</div>').join('')||'<div class="vacio">Sin datos</div>';
-    pintarMes(d);
+    let JL=[];try{JL=await api('/api/asistencia/admin/justificaciones?'+qsRango()+'&usuario='+encodeURIComponent($('rep-usuario').value));}catch(e){}
+    pintarMes(d,JL);
     FILAS=d.filas;
     $('rep-det').innerHTML=d.filas.map((f,i)=>tarjetaDia(f,i)).join('')||'<div class="vacio">Sin datos en el rango</div>';
   }catch(e){$('rep-det').innerHTML='<div class="vacio">'+esc(e.message)+'</div>';}
 }
+// ── Justificar ausencia ──
+const fmtF=f=>f.slice(8)+'/'+f.slice(5,7);
+let MODO_JU='dia';
+function modoJust(m){MODO_JU=m;$('ju-m-dia').classList.toggle('on',m==='dia');$('ju-m-horas').classList.toggle('on',m==='horas');
+  $('ju-f-hasta').style.display=m==='dia'?'':'none';$('ju-f-horas').style.display=m==='horas'?'':'none';
+  $('ju-ayuda').textContent=m==='dia'?'Esos días no se exigen horas ni cuentan como falta.':'Esas horas no se le descuentan ese día (por ejemplo, salió a una cita médica) y la tardanza no cuenta.';}
+async function abrirJust(usuario,fecha){
+  await asegurarPersonal();
+  $('ju-usuario').innerHTML=PERSONAL.filter(p=>p.controlar).map(p=>'<option value="'+esc(p.usuario)+'">'+esc(p.nombre||p.usuario)+'</option>').join('');
+  if(usuario)$('ju-usuario').value=usuario;else if($('rep-usuario').value)$('ju-usuario').value=$('rep-usuario').value;
+  $('ju-desde').value=fecha||hoyLima();$('ju-hasta').value=fecha||hoyLima();$('ju-nota').value='';
+  modoJust('dia');$('modal-just').style.display='flex';
+}
+async function guardarJust(){
+  const b={usuario:$('ju-usuario').value,tipo:$('ju-tipo').value,desde:$('ju-desde').value,nota:$('ju-nota').value};
+  if(MODO_JU==='dia')b.hasta=$('ju-hasta').value;
+  else{const t=$('ju-horas').value;if(!t)return toast('Indica cuántas horas',true);const[h,m]=t.split(':').map(Number);b.minutos=h*60+m;b.hasta=b.desde;}
+  try{await api('/api/asistencia/admin/justificaciones',b);$('modal-just').style.display='none';toast('Ausencia justificada');cargarReporte();}
+  catch(e){toast(e.message,true);}
+}
+async function quitarJust(id){
+  if(!confirm('¿Quitar esta justificación? Esos días volverán a contar normalmente.'))return;
+  try{await api('/api/asistencia/admin/justificaciones/eliminar',{id});cargarReporte();}catch(e){toast(e.message,true);}
+}
+
 // ── Resumen del mes (o del rango) con totales ──
 const hm=m=>m==null?'—':(m<0?'−':'')+Math.floor(Math.abs(m)/60)+':'+String(Math.abs(m)%60).padStart(2,'0');
 const durLargo=m=>{m=Math.abs(m);const h=Math.floor(m/60),mi=m%60;return (h?h+' h':'')+(h&&mi?' ':'')+(mi||!h?mi+' min':'');};
-function pintarMes(d){
+function pintarMes(d,JL){JL=JL||[];
   const nombreRango=MODO_REP==='mes'?(()=>{const m=$('rep-mes').value||hoyLima().slice(0,7);return MESES[+m.slice(5)-1]+' '+m.slice(0,4);})():(d.desde.split('-').reverse().join('/')+' al '+d.hasta.split('-').reverse().join('/'));
   $('rep-titulo').textContent=MODO_REP==='mes'?'Resumen de '+nombreRango:'Resumen del '+nombreRango;
   const filasDe=u=>d.filas.map((f,i)=>({f,i})).filter(x=>x.f.usuario===u).sort((a,b)=>a.f.fecha<b.f.fecha?-1:1);
@@ -581,7 +632,8 @@ function pintarMes(d){
       [hm(t.min_trabajados),'horas trabajadas'],
       [hm(t.min_esperado),'horas que le tocaban (días trabajados)'],
       [hm(t.saldo).replace(/^(?!−)/,t.saldo>0?'+':''),'diferencia'],
-      [t.faltas+(t.faltas?' ('+hm(t.min_falta)+' h)':''),'faltas'],
+      [t.faltas+(t.faltas?' ('+hm(t.min_falta)+' h)':''),'faltas (sin justificar)'],
+      [t.justificadas+(t.min_justificados?' · '+hm(t.min_justificados)+' h':''),'días justificados · horas con permiso'],
       [t.tardanzas+(t.min_tardanza?' · '+t.min_tardanza+' min':''),'tardanzas'+(t.compensadas?' ('+t.compensadas+' compensadas aparte)':'')],
       [String(t.sin_salida),'días sin marcar salida'],
       [t.salidas?t.salidas+' · '+hm(t.min_fuera):'0','salidas del local · tiempo fuera']
@@ -590,17 +642,24 @@ function pintarMes(d){
     let tot={trab:0,esp:0,sal:0,tarde:0,fuera:0};
     const cuerpo=filas.map(({f,i})=>{
       if(f.saldo!=null){tot.trab+=f.min_trabajados;tot.esp+=f.min_esperado;tot.sal+=f.saldo;}
-      if(f.min_tardanza&&!f.tardanza_compensada)tot.tarde+=f.min_tardanza;
+      if(f.min_tardanza&&!f.tardanza_compensada&&!f.tardanza_justificada)tot.tarde+=f.min_tardanza;
       if(f.min_fuera)tot.fuera+=f.min_fuera;
-      const cls=f.estado==='falta'?'f-falta':(f.estado==='feriado'||!f.laborable&&!f.entrada)?'f-gris':'';
+      const cls=f.estado==='falta'?'f-falta':(f.estado==='feriado'||f.estado==='justificada'||!f.laborable&&!f.entrada)?'f-gris':'';
+      const ju=f.justificacion;
+      const est=f.feriado?'<span class="chip neu">'+esc(f.feriado)+'</span>'
+        :f.estado==='justificada'?'<span class="chip ok" title="'+esc(ju.nota||'')+'">'+esc(ju.nombre)+'</span>'
+        :chipEstado(f.estado)+(ju&&ju.minutos!=null?' <span class="chip ok" title="'+esc(ju.nota||'')+'">'+esc(ju.nombre)+' '+hm(ju.minutos)+' h</span>':'')+
+          (f.estado==='falta'?' <button class="btn btn-sec btn-sm" onclick="event.stopPropagation();abrirJust(\''+esc(f.usuario)+'\',\''+f.fecha+'\')">Justificar</button>':'');
       return '<tr class="'+cls+'" onclick="verDia('+i+')" title="Ver historial del día"><td>'+DIAS[f.dia]+' '+f.fecha.slice(8)+'</td><td>'+(f.entrada||'—')+'</td><td>'+(f.salida||'—')+'</td>'+
         '<td class="num">'+(f.min_trabajados!=null?hm(f.min_trabajados):'—')+'</td><td class="num">'+(f.min_esperado?hm(f.min_esperado):'—')+'</td>'+
-        '<td class="num">'+sgn(f.saldo)+'</td><td class="num">'+(f.min_tardanza?(f.tardanza_compensada?'<span class="sub">'+f.min_tardanza+' (comp.)</span>':f.min_tardanza):'')+'</td>'+
-        '<td class="num">'+(f.min_fuera?hm(f.min_fuera):'')+'</td><td>'+(f.feriado?'<span class="chip neu">'+esc(f.feriado)+'</span>':chipEstado(f.estado))+'</td></tr>';
+        '<td class="num">'+sgn(f.saldo)+'</td><td class="num">'+(f.min_tardanza?(f.tardanza_justificada?'<span class="sub">'+f.min_tardanza+' (perm.)</span>':f.tardanza_compensada?'<span class="sub">'+f.min_tardanza+' (comp.)</span>':f.min_tardanza):'')+'</td>'+
+        '<td class="num">'+(f.min_fuera?hm(f.min_fuera):'')+'</td><td>'+est+'</td></tr>';
     }).join('');
     return '<div class="mes-card"><div class="cab"><span class="nom">'+esc(t.nombre)+'</span>'+res+'</div>'+
       '<div class="kpis">'+kp.map(k=>'<div class="kpi"><div class="v">'+k[0]+'</div><div class="l">'+k[1]+'</div></div>').join('')+'</div>'+
       (t.sin_salida?'<div class="obs pend" style="margin-top:8px">⚠ '+t.sin_salida+' día(s) sin salida no entran en la suma: corrígelos con "+ Marca manual" para que cuenten.</div>':'')+
+      (()=>{const mis=JL.filter(j=>j.usuario===t.usuario);if(!mis.length)return '';
+        return '<div class="obs" style="margin-top:8px">Ausencias justificadas: '+mis.map(j=>'<b>'+esc(j.tipo_nombre)+'</b> '+(j.desde===j.hasta?fmtF(j.desde):fmtF(j.desde)+'–'+fmtF(j.hasta))+(j.minutos?' ('+hm(j.minutos)+' h)':'')+(j.nota?' — '+esc(j.nota):'')+' <a href="#" onclick="quitarJust('+j.id+');return false">quitar</a>').join(' · ')+'</div>';})()+
       '<div class="tabla-wrap" style="margin-top:10px"><table class="tabla-mes"><thead><tr><th>Día</th><th>Entrada</th><th>Salida</th><th class="num">Trabajó</th><th class="num">Le tocaba</th><th class="num">Diferencia</th><th class="num">Min. tarde</th><th class="num">Fuera</th><th>Estado</th></tr></thead><tbody>'+
       (cuerpo||'<tr><td colspan="9" class="vacio">Sin días</td></tr>')+'</tbody>'+
       '<tfoot><tr><td colspan="3">TOTAL</td><td class="num">'+hm(tot.trab)+'</td><td class="num">'+hm(tot.esp)+'</td><td class="num">'+sgn(tot.sal)+'</td><td class="num">'+(tot.tarde||'')+'</td><td class="num">'+(tot.fuera?hm(tot.fuera):'')+'</td><td></td></tr></tfoot></table></div></div>';
@@ -614,6 +673,8 @@ const durTxt=m=>m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+(m%60)+' min':'');
 const fechaTxt=f=>DIAS[f.dia]+' '+f.fecha.slice(8)+'/'+f.fecha.slice(5,7);
 function frasesDia(f){
   const L=[];
+  if(f.estado==='justificada'){L.push('<span class="bien">'+esc(f.justificacion.nombre)+'</span> — ausencia justificada, no se cuenta como falta ni se compensa'+(f.justificacion.nota?' ('+esc(f.justificacion.nota)+')':''));return L;}
+  if(f.justificacion&&f.justificacion.minutos!=null)L.push('<span class="bien">'+esc(f.justificacion.nombre)+' de '+durTxt(f.justificacion.minutos)+'</span>'+(f.justificacion.nota?' ('+esc(f.justificacion.nota)+')':'')+' — esas horas no se le descuentan');
   if(f.feriado){
     if(f.entrada)L.push('<span class="bien">Feriado ('+esc(f.feriado)+') y vino a trabajar</span>: todo lo trabajado va a su saldo a favor');
     else{L.push('Feriado: <b>'+esc(f.feriado)+'</b> — no se cuenta como falta');return L;}

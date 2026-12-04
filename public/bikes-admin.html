@@ -111,6 +111,7 @@ tr.off td{opacity:.45}
 
   <section data-p="res">
     <div class="kpis" id="resKpis"></div>
+    <details class="card" id="kcCard"><summary style="cursor:pointer"><b>Consultar stock a una marca</b> <span class="muted">· sin reserva del cliente: arma la lista y se envía el mismo correo de consulta</span></summary><div id="kcBody" style="margin-top:10px"></div></details>
     <div class="card">
       <div class="row" style="margin-bottom:10px"><input id="resQ" placeholder="Buscar cliente, código, DNI, modelo…" style="flex:1;min-width:200px">
         <select id="resEst"><option value="abiertas">Abiertas</option><option value="">Todas</option></select></div>
@@ -259,6 +260,40 @@ function msgCliente(r){const soles=v=>$R(r,v),pf=`${location.origin.includes('bi
     'En Lima':`Hola ${n}, ¡tu ${bici} ya llegó a Lima! La estamos armando y ajustando. El saldo es ${soles(r.total-r.adelanto)}. ¿Qué día te queda bien para recogerla o enviarla?`,
     'Entregada':`Hola ${n}, esperamos que estés disfrutando tu ${r.marca} ${r.modelo}. Si tienes un minuto, ¿nos dejarías una reseña? Nos ayuda muchísimo. Cualquier ajuste, aquí estamos.`}[r.estado])||`Hola ${n}, te escribo de Kuranko por tu reserva ${cod}.`}
 const PILL={'Nueva':'p-w','Confirmada con marca':'p-b','Adelanto pagado':'p-b','En tránsito':'p-b','En Lima':'p-ok','Entregada':'p-ok','Cancelada':'p-r'};
+/* ---------- Consulta interna de stock (sin reserva) ---------- */
+let KC={marca:'',items:[]},KC_HIST=null;
+function pintarConsultaStock(){const el=$('#kcBody');if(!el)return;const info=E.marcas_info||{};
+  const sk=E.skus.filter(x=>x.activo),marcas=[...new Set(sk.map(x=>x.marca))].sort();if(!KC.marca||!marcas.includes(KC.marca))KC.marca=marcas[0]||'';
+  const mods=[...new Set(sk.filter(x=>x.marca===KC.marca).map(x=>x.modelo))].sort(),sinCorreo=!(info[KC.marca]||{}).consulta_correos;
+  const nom=id=>{const x=E.skus.find(y=>y.id===id)||{};return `${x.modelo}${x.montaje&&x.montaje!=='Base'?' · '+x.montaje.slice(0,50):''} · ${x.talla} · ${x.color}`};
+  el.innerHTML=`<div class="row" style="gap:10px;align-items:flex-end"><label class="muted" style="display:grid;gap:3px">Marca<select id="kcMarca">${marcas.map(m=>`<option ${m===KC.marca?'selected':''}>${esc(m)}</option>`).join('')}</select></label>
+    <label class="muted" style="display:grid;gap:3px">Modelo<select id="kcMod"><option value="">Elige un modelo…</option>${mods.map(m=>`<option>${esc(m)}</option>`).join('')}</select></label>
+    ${sinCorreo?`<span class="muted" style="color:var(--fg-r)">${esc(KC.marca)} no tiene correo de pedidos: ponlo en la pestaña Marcas.</span>`:`<span class="muted">Va a: ${esc(info[KC.marca].consulta_correos)} · ${(info[KC.marca].consulta_idioma||'en')==='es'?'en español':'en inglés'}</span>`}</div>
+    <div id="kcGrid" style="margin-top:8px"></div>
+    ${KC.items.length?`<div class="tbl" style="margin-top:8px"><table><thead><tr><th>En la consulta</th><th class="n">Cantidad</th><th></th></tr></thead><tbody>${KC.items.map((it,i)=>`<tr><td>${esc(nom(it.id))}</td><td class="n"><input type="number" min="1" max="99" data-kcn="${i}" value="${it.cantidad}" style="width:64px"></td><td><button class="btn sec" style="padding:2px 8px;font-size:12px" data-kcdel="${i}">Quitar</button></td></tr>`).join('')}</tbody></table></div>
+      <label class="muted" style="display:grid;gap:3px;margin-top:8px">Nota para la marca (opcional)<textarea id="kcNota" rows="2" maxlength="500" style="font:inherit" placeholder="Ej.: es para un pedido de stock; necesitamos saber si llegan antes de marzo.">${esc(KC.nota||'')}</textarea></label>
+      <div class="row" style="margin-top:8px"><button class="btn" id="kcEnviar" ${sinCorreo?'disabled':''}>Ver y enviar consulta</button><button class="btn sec" id="kcLimpiar">Vaciar</button></div>`:'<p class="muted" style="margin:8px 0 0">Elige un modelo y pon cuántas quieres de cada talla y color.</p>'}
+    <h4 style="margin:16px 0 6px">Últimas consultas enviadas</h4><div id="kcHist" class="tbl">${kcHistHTML()}</div>`;
+  if(KC_HIST===null){KC_HIST=[];api('/api/bikes/admin/consultas').then(j=>{KC_HIST=j;const h=$('#kcHist');if(h)h.innerHTML=kcHistHTML()}).catch(()=>{})}}
+function kcHistHTML(){return (KC_HIST||[]).length?`<table><thead><tr><th>Ref.</th><th>Fecha</th><th>Marca</th><th>Bicis</th><th>Enviado por</th></tr></thead><tbody>${KC_HIST.map(c=>`<tr><td><b>${esc(c.codigo)}</b></td><td>${esc(c.creado)}</td><td>${esc(c.marca)}</td><td style="white-space:normal">${c.items.map(i=>`${esc(i.modelo)} · ${esc(i.talla)} · ${esc(i.color)} ×${i.cantidad}`).join('<br>')}${c.nota?`<br><span class="muted">${esc(c.nota)}</span>`:''}</td><td class="muted">${esc(c.usuario||'')}</td></tr>`).join('')}</tbody></table>`:'<p class="muted">Todavía no hay consultas internas.</p>'}
+document.addEventListener('change',e=>{const t=e.target;
+  if(t.id==='kcMarca'){KC={marca:t.value,items:[]};pintarConsultaStock()}
+  if(t.id==='kcMod'){const g=$('#kcGrid');if(!t.value){g.innerHTML='';return}
+    const sk=E.skus.filter(x=>x.activo&&x.marca===KC.marca&&x.modelo===t.value),mos=[...new Set(sk.map(x=>x.montaje))],cols=[...new Set(sk.map(x=>x.color))],tal=[...new Set(sk.map(x=>x.talla))];
+    g.innerHTML=mos.map(mo=>`${mos.length>1?`<p class="muted" style="margin:8px 0 4px">${esc(mo)}</p>`:''}<div class="tbl"><table style="width:auto"><thead><tr><th>Talla / color</th>${cols.map(c=>`<th class="n">${esc(c)}</th>`).join('')}</tr></thead><tbody>${tal.map(tl=>`<tr><td><b>${esc(tl)}</b></td>${cols.map(c=>{const x=sk.find(y=>y.montaje===mo&&y.talla===tl&&y.color===c);return `<td class="n">${x?`<input type="number" min="0" max="99" data-kcadd="${x.id}" value="0" style="width:60px">`:''}</td>`}).join('')}</tr>`).join('')}</tbody></table></div>`).join('')+'<button class="btn sec" id="kcAgregar" style="margin-top:8px">Agregar a la consulta</button>'}
+  if(t.dataset&&t.dataset.kcn!==undefined){KC.items[+t.dataset.kcn].cantidad=Math.max(1,+t.value||1)}
+  if(t.id==='kcNota')KC.nota=t.value});
+document.addEventListener('click',async e=>{const t=e.target;
+  if(t.id==='kcAgregar'){let n=0;document.querySelectorAll('[data-kcadd]').forEach(i=>{const c=+i.value||0;if(!c)return;const id=+i.dataset.kcadd,x=KC.items.find(y=>y.id===id);if(x)x.cantidad+=c;else KC.items.push({id,cantidad:c});n+=c});
+    if(!n)return toast('Pon la cantidad en al menos una talla y color');pintarConsultaStock()}
+  if(t.dataset&&t.dataset.kcdel!==undefined){KC.items.splice(+t.dataset.kcdel,1);pintarConsultaStock()}
+  if(t.id==='kcLimpiar'){KC.items=[];KC.nota='';pintarConsultaStock()}
+  if(t.id==='kcEnviar'){KC.nota=($('#kcNota')||{}).value||'';const body={items:KC.items,nota:KC.nota};
+    try{const v=await api('/api/bikes/admin/consulta-stock',{method:'POST',body:JSON.stringify({...body,ver:true})});
+      if(!confirm(`Enviar a: ${v.para.join(', ')}\nCopia: ${v.cc.join(', ')||'—'} · Respuestas a: ${v.reply_to.join(', ')||'—'}\n\nAsunto: ${v.asunto}\n\n${v.texto}`))return;
+      t.disabled=true;const j=await api('/api/bikes/admin/consulta-stock',{method:'POST',body:JSON.stringify(body)});toast(`Consulta ${j.codigo} enviada a ${j.para.join(', ')}`);
+      KC.items=[];KC.nota='';KC_HIST=null;pintarConsultaStock()}catch(err){toast(err.message);t.disabled=false}}
+});
 function pintarReservas(){
   const R=E.reservas,ab=R.filter(r=>!['Entregada','Cancelada'].includes(r.estado));
   const nuevas=R.filter(r=>r.estado==='Nueva').length;
@@ -1020,7 +1055,7 @@ $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)
 async function cargar(){
   try{E=await api('/api/bikes/admin/estado');$('#msg').innerHTML='';
     $('#tcInfo').textContent=`TC USD ${E.tc.usd.toFixed(3)} · EUR ${E.tc.eur.toFixed(3)} (${E.tc.fuente})`;
-    pintarReservas();pintarTestdrives();pintarLlamadas();pintarCatalogo();pintarReglas();pintarLogistica();pintarModelos();pintarPagina();pintarPreventa();
+    pintarReservas();pintarConsultaStock();pintarTestdrives();pintarLlamadas();pintarCatalogo();pintarReglas();pintarLogistica();pintarModelos();pintarPagina();pintarPreventa();
     {const dl=$('#crMarcas');if(dl)dl.innerHTML=[...new Set([...(E.marcas_base||[]),...E.skus.map(x=>x.marca)])].sort().map(m=>`<option value="${esc(m)}">`).join('');
      const sb=$('#simBici');if(sb){const g=new Map();E.skus.filter(x=>x.activo).forEach(x=>{const k=x.marca+'|'+x.modelo;if(!g.has(k))g.set(k,x)});const v=sb.value;
        sb.innerHTML='<option value="">— Elige una bici del catálogo —</option>'+[...g.values()].sort((a,b)=>(a.marca+a.modelo).localeCompare(b.marca+b.modelo)).map(x=>`<option value="${x.id}">${esc(x.marca)} · ${esc(x.modelo)}</option>`).join('');sb.value=v}}

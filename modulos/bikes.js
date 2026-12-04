@@ -1410,6 +1410,9 @@ module.exports = function registrarBikes({ app, authAdmin, requiereModulo, porta
         await portalPool.query(`ALTER TABLE bk_modelos ADD COLUMN ${col}`).catch(colYaExiste);
       await portalPool.query(`ALTER TABLE bk_reservas ADD COLUMN pago VARCHAR(4) NULL`).catch(colYaExiste);
       await portalPool.query(`ALTER TABLE bk_reservas ADD COLUMN consulta_marca DATETIME NULL`).catch(colYaExiste);
+      // Consultas de stock que Kuranko envía a la marca sin que haya reserva (desde el panel)
+      await portalPool.query(`CREATE TABLE IF NOT EXISTS bk_consultas (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, codigo VARCHAR(12) NOT NULL, creado DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          marca VARCHAR(60) NOT NULL, items TEXT NOT NULL, nota VARCHAR(500) NULL, para VARCHAR(400) NULL, usuario VARCHAR(80) NULL, KEY (creado)) DEFAULT CHARSET=utf8mb4`);
       // Preventa: unidades que Kuranko ya pidió para stock (vienen en camino) y su fecha tentativa de llegada a Lima
       await portalPool.query(`ALTER TABLE bk_skus ADD COLUMN preventa INT NOT NULL DEFAULT 0`).catch(colYaExiste);
       await portalPool.query(`ALTER TABLE bk_skus ADD COLUMN preventa_fecha DATE NULL`).catch(colYaExiste); // cuándo se pidió disponibilidad a la marca
@@ -1718,14 +1721,14 @@ module.exports = function registrarBikes({ app, authAdmin, requiereModulo, porta
     const firma = `Kuranko · ${es ? 'Lima, Perú' : 'Lima, Peru'} · ${COPIA_CONSULTA}`;
     const asunto = es ? `Consulta de disponibilidad · ${r.marca} ${r.modelo} · talla ${r.talla} · ${r.color} · ref. ${r.codigo}`
       : `Availability request · ${r.marca} ${r.modelo} · size ${r.talla} · ${r.color} · ref. ${r.codigo}`;
-    const lineas = es ? [['Modelo', r.modelo], ...(conf ? [['Configuración', conf]] : []), ['Talla', r.talla], ['Color', r.color], ...(r.sku ? [['Vuestra referencia', r.sku]] : []), ['Cantidad', '1']]
+    const lineas = es ? [['Modelo', r.modelo], ...(conf ? [['Configuración', conf]] : []), ['Talla', r.talla], ['Color', r.color], ...(r.sku ? [['Su referencia', r.sku]] : []), ['Cantidad', '1']]
       : [['Model', r.modelo], ...(conf ? [['Configuration', conf]] : []), ['Size', r.talla], ['Color', r.color], ...(r.sku ? [['Your item no.', r.sku]] : []), ['Quantity', '1']];
     const p1 = es ? `Hola equipo de ${r.marca}:` : `Hello ${r.marca} team,`;
     const p2 = es ? 'Tenemos un nuevo pedido de un cliente en Perú y queremos confirmar la disponibilidad de:' : 'We have a new customer order in Peru and would like to confirm availability for:';
-    const p3 = es ? '¿Nos podéis confirmar si hay unidad disponible y la fecha estimada de salida? Si esta talla o color no está disponible, indicadnos por favor la alternativa más cercana (otro color o la próxima fecha de llegada).'
+    const p3 = es ? '¿Nos podrían confirmar si hay unidad disponible y la fecha estimada de salida? Si esta talla o color no está disponible, por favor indíquennos la alternativa más cercana (otro color o la próxima fecha de llegada).'
       : "Could you please confirm availability and the estimated ship date? If this exact configuration isn't available, please let us know the closest alternative.";
-    const p4 = es ? `Nuestra referencia: ${r.codigo}. Basta con responder a este correo.` : `Our reference: ${r.codigo}. Just reply to this email.`;
-    const p5 = es ? 'Un saludo,' : 'Best regards,';
+    const p4 = es ? `Nuestra referencia: ${r.codigo}. Pueden responder directamente a este correo.` : `Our reference: ${r.codigo}. Just reply to this email.`;
+    const p5 = es ? 'Saludos cordiales,' : 'Best regards,';
     const texto = [p1, '', p2, '', ...lineas.map(([k, v]) => `• ${k}: ${v}`), '', p3, '', p4, '', p5, firma].join('\n');
     const P = t => `<p style="margin:0 0 12px;font-size:14px;color:#222">${escH(t)}</p>`;
     const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;line-height:1.5">${P(p1)}${P(p2)}<ul style="margin:0 0 12px;padding-left:20px;font-size:14px;color:#222">${lineas.map(([k, v]) => `<li>${escH(k)}: <b>${escH(v)}</b></li>`).join('')}</ul>${P(p3)}${P(p4)}<p style="margin:0;font-size:14px;color:#222">${escH(p5)}<br>${escH(firma)}</p></div>`;
@@ -1744,6 +1747,56 @@ module.exports = function registrarBikes({ app, authAdmin, requiereModulo, porta
     await portalPool.query('UPDATE bk_reservas SET consulta_marca=NOW() WHERE codigo=?', [r.codigo]);
     return { enviado: true, para, cc };
   }
+  // Consulta interna de stock (sin reserva): varias bicis de una marca en un solo correo, con la misma copia y respuesta que la consulta por reserva
+  function correoConsultaVarias(marca, items, codigo, info = {}, nota = '') {
+    const es = info.consulta_idioma === 'es';
+    const firma = `Kuranko · ${es ? 'Lima, Perú' : 'Lima, Peru'} · ${COPIA_CONSULTA}`;
+    const n = items.reduce((a, x) => a + x.cantidad, 0);
+    const asunto = es ? `Consulta de disponibilidad · ${marca} · ${items.length === 1 ? `${items[0].modelo} · talla ${items[0].talla} · ${items[0].color}` : n + ' unidades'} · ref. ${codigo}`
+      : `Availability request · ${marca} · ${items.length === 1 ? `${items[0].modelo} · size ${items[0].talla} · ${items[0].color}` : n + ' units'} · ref. ${codigo}`;
+    const linea = x => { const conf = x.montaje && x.montaje !== 'Base' ? (es ? x.montaje : OPC_EN(x.montaje)) : '';
+      return [x.modelo, conf, (es ? 'talla ' : 'size ') + x.talla, x.color, x.sku ? (es ? 'ref. ' : 'item no. ') + x.sku : '', (es ? 'cantidad ' : 'qty ') + x.cantidad].filter(Boolean).join(' · '); };
+    const p1 = es ? `Hola equipo de ${marca}:` : `Hello ${marca} team,`;
+    const p2 = es ? 'Queremos confirmar la disponibilidad de:' : "We'd like to check availability for:";
+    const p3 = es ? '¿Nos podrían indicar qué hay disponible y la fecha estimada de salida de cada una? Si alguna talla o color no está, por favor indíquennos la alternativa más cercana.'
+      : "Could you please let us know what's available and the estimated ship date for each? If any size or color isn't available, please suggest the closest alternative.";
+    const p4 = es ? `Nuestra referencia: ${codigo}. Pueden responder directamente a este correo.` : `Our reference: ${codigo}. Just reply to this email.`;
+    const p5 = es ? 'Saludos cordiales,' : 'Best regards,';
+    const texto = [p1, '', p2, '', ...items.map(x => '• ' + linea(x)), '', ...(nota ? [nota, ''] : []), p3, '', p4, '', p5, firma].join('\n');
+    const P = t => `<p style="margin:0 0 12px;font-size:14px;color:#222;white-space:pre-line">${escH(t)}</p>`;
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;line-height:1.5">${P(p1)}${P(p2)}<ul style="margin:0 0 12px;padding-left:20px;font-size:14px;color:#222">${items.map(x => `<li><b>${escH(linea(x))}</b></li>`).join('')}</ul>${nota ? P(nota) : ''}${P(p3)}${P(p4)}<p style="margin:0;font-size:14px;color:#222">${escH(p5)}<br>${escH(firma)}</p></div>`;
+    return { asunto, html, texto };
+  }
+  app.post('/api/bikes/admin/consulta-stock', authAdmin, mBikes, async (req, res) => {
+    const b = req.body || {};
+    try {
+      await prepararTablas();
+      const pedidos = (Array.isArray(b.items) ? b.items : []).slice(0, 60).map(x => ({ id: num(x.id), cantidad: Math.max(1, Math.min(99, Math.round(num(x.cantidad) || 1))) })).filter(x => x.id);
+      if (!pedidos.length) return res.status(400).json({ error: 'Agrega al menos una bici a la consulta' });
+      const [rows] = await portalPool.query('SELECT id, marca, modelo, montaje, talla, color, sku FROM bk_skus WHERE id IN (?)', [pedidos.map(x => x.id)]);
+      const items = pedidos.map(p => { const s = rows.find(r => r.id === p.id); return s && { ...s, cantidad: p.cantidad }; }).filter(Boolean);
+      const marcas = [...new Set(items.map(x => x.marca))];
+      if (marcas.length !== 1) return res.status(400).json({ error: 'Una consulta va a una sola marca' });
+      const marca = marcas[0], info = (await leerMarcas())[marca] || {}, pg = await leerPagina();
+      const para = correosDe(info.consulta_correos);
+      if (!para.length) throw new Error(`Falta el correo de pedidos de ${marca} (pestaña Marcas)`);
+      const cc = correosDe(pg.consulta_cc ?? COPIA_CONSULTA), reply_to = correosDe(pg.consulta_responder ?? COPIA_CONSULTA);
+      const nota = String(b.nota || '').trim().slice(0, 500);
+      const codigo = 'KC-' + require('crypto').randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
+      const c = correoConsultaVarias(marca, items, b.ver ? 'KC-XXXXXX' : codigo, info, nota);
+      if (b.ver) return res.json({ para, cc, reply_to, ...c });
+      const x = await enviarCorreo(para, c.asunto, c.html, c.texto, { cc, reply_to });
+      if (!x.correo) throw new Error(process.env.RESEND_API_KEY ? 'No se pudo enviar el correo' : 'Falta configurar RESEND_API_KEY para enviar correos');
+      await portalPool.query('INSERT INTO bk_consultas (codigo, marca, items, nota, para, usuario) VALUES (?,?,?,?,?,?)',
+        [codigo, marca, JSON.stringify(items.map(i => ({ modelo: i.modelo, montaje: i.montaje, talla: i.talla, color: i.color, cantidad: i.cantidad }))), nota || null, para.join(', '), usuarioDe(req)]);
+      res.json({ enviado: true, codigo, para, cc });
+    } catch (e) { res.status(400).json({ error: e.message }); }
+  });
+  app.get('/api/bikes/admin/consultas', authAdmin, mBikes, async (req, res) => {
+    try { await prepararTablas(); const [r] = await portalPool.query("SELECT codigo, DATE_FORMAT(creado,'%Y-%m-%d %H:%i') creado, marca, items, nota, para, usuario FROM bk_consultas ORDER BY id DESC LIMIT 30");
+      res.json(r.map(x => ({ ...x, items: (() => { try { return JSON.parse(x.items); } catch (e) { return []; } })() }))); }
+    catch (e) { res.status(500).json({ error: e.message }); }
+  });
   app.post('/api/bikes/admin/consultar-marca', authAdmin, mBikes, async (req, res) => {
     try {
       const [[r]] = await portalPool.query('SELECT codigo, marca, modelo, montaje, talla, color, sku FROM bk_reservas WHERE id=?', [num((req.body || {}).id)]);

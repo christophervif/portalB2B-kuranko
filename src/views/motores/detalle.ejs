@@ -1,0 +1,113 @@
+<%- include('../partials/head', { titulo: 'Motor ' + m.serial }) %>
+<a class="link" href="/motores">← Motores</a>
+<div class="encabezado">
+  <div>
+    <div class="eyebrow eyebrow-claro">Motor</div>
+    <h1><%= m.marca %> <%= m.modelo || '' %></h1>
+    <div class="mono">S/N <b><%= m.serial %></b></div>
+    <% if (m.modelo_nota) { %><div class="flash flash-aviso mt"><%= m.modelo_nota %></div><% } %>
+  </div>
+  <div class="fila">
+    <% if (m.cliente_id) { %><a class="btn btn-accent" href="/ordenes/nueva?cliente_id=<%= m.cliente_id %>&motor_id=<%= m.id %>">+ Nueva orden</a><% } %>
+  </div>
+</div>
+
+<div class="dos-col">
+  <div class="col-principal">
+    <section class="card">
+      <div class="card-h"><h2>Foto de identificación</h2></div>
+      <% if (m.tiene_foto) { %>
+        <a href="/motores/<%= m.id %>/foto" target="_blank"><img class="foto-motor" src="/motores/<%= m.id %>/foto?t=<%= Date.now() %>" alt="Foto del motor <%= m.serial %>"></a>
+      <% } else { %>
+        <p class="muted">Toma una foto donde se vea la placa con el número de serie.</p>
+      <% } %>
+      <div class="subir-foto-motor" data-url="/motores/<%= m.id %>/foto">
+        <label class="btn <%= m.tiene_foto ? '' : 'btn-accent' %> btn-archivo">📷 <%= m.tiene_foto ? 'Cambiar foto' : 'Tomar foto' %>
+          <input type="file" accept="image/*" class="input-foto-motor">
+        </label>
+        <div class="estado-subida muted small"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-h"><h2>Historial de servicios</h2><span class="muted"><%= ordenes.length %></span></div>
+      <% if (!ordenes.length) { %><p class="muted">Este motor aún no tiene servicios.</p><% } %>
+      <ol class="timeline">
+        <% ordenes.forEach(o => { %>
+          <li class="<%= o.estado === 'entregado' ? 'tl-estado' : '' %>">
+            <div class="tl-meta"><%= h.fecha(o.fecha_entrega || o.fecha_ingreso) %> · <a href="/ordenes/<%= o.id %>"><%= h.numeroOrden(o.id) %></a> · <%- include('../partials/estado', { estado: o.estado }) %> · <%= o.cliente_nombre %></div>
+            <div class="tl-texto"><b><%= o.servicios || o.problema %></b></div>
+            <div class="small"><%- o.equipo_id ? 'Vino en: <a href="/equipos/' + o.equipo_id + '">' + h.equipoNombre({ tipo: o.equipo_tipo, marca: o.equipo_marca, modelo: o.equipo_modelo, placa: o.equipo_placa }).replace(/[<>&"]/g, '') + '</a>' : '<span class="muted">Vino solo el motor</span>' %></div>
+            <% if (o.pasos_hechos) { %><div class="muted small"><%= o.pasos_hechos %> trabajos realizados</div><% } %>
+            <% if (o.diagnostico) { %><div class="muted small"><%= o.diagnostico %></div><% } %>
+          </li>
+        <% }) %>
+      </ol>
+    </section>
+  </div>
+
+  <aside class="col-lateral">
+    <% if (preventivo || overhaul || m.modelo_id) { %>
+      <section class="card">
+        <h2>Servicios para este modelo</h2>
+        <div class="fila-entre"><span>Preventivo</span><b><%= preventivo ? preventivo.nombre.replace('Mantenimiento preventivo', 'Preventivo') + ' · ' + h.dinero(preventivo.precio) : '—' %></b></div>
+        <div class="fila-entre mt-sm"><span>Overhaul</span><b><%= overhaul ? overhaul.nombre + ' · ' + h.dinero(overhaul.precio) : 'A cotizar' %></b></div>
+        <% if (m.modelo_id) { %><a class="btn btn-sm mt" href="/repuestos?modelo=<%= m.modelo_id %>">Repuestos de este modelo →</a><% } %>
+      </section>
+    <% } %>
+
+    <section class="card <%= proximo && proximo.fecha <= new Date() ? 'card-alerta' : '' %>">
+      <h2>Próximo mantenimiento</h2>
+      <% if (proximo) { %>
+        <div class="big-sm"><%= h.fecha(proximo.fecha) %></div>
+        <div class="muted small">Cada <%= proximo.meses %> meses (cliente <%= h.perfilLabel(m.cliente_perfil).toLowerCase() %>) · último: <%= h.fecha(m.ultimo_servicio) %></div>
+        <% if (m.cliente_telefono) { %>
+          <a class="btn btn-wa btn-sm mt" target="_blank" rel="noopener" href="<%= h.waLink(m.cliente_telefono, `Hola ${(m.cliente_nombre || '').split(' ')[0]}, te escribimos de ${h.nombreTaller()}. A tu motor ${m.marca} ${m.modelo || ''} le toca su mantenimiento preventivo. ¿Te agendamos?`) %>">Recordar por WhatsApp</a>
+        <% } %>
+      <% } else { %>
+        <p class="muted">Se calcula cuando el motor tenga un servicio entregado.</p>
+      <% } %>
+    </section>
+
+    <section class="card" id="propietario">
+      <h2>Propietario</h2>
+      <% if (m.cliente_id) { %>
+        <div><a href="/clientes/<%= m.cliente_id %>"><b><%= m.cliente_nombre %></b></a></div>
+      <% } else { %><p class="muted">Sin propietario.</p><% } %>
+      <details class="manual">
+        <summary>Cambiar propietario</summary>
+        <form method="post" action="/motores/<%= m.id %>/propietario" class="form elegir-cliente">
+          <input type="hidden" name="cliente_id" class="cliente-id">
+          <input type="search" class="cliente-buscar" placeholder="Buscar cliente por nombre o teléfono…" autocomplete="off">
+          <div class="resultados cliente-resultados"></div>
+          <div class="cliente-elegido small"></div>
+          <label>Nota <span class="muted small">(opcional)</span><input name="nota" placeholder="Ej: lo compró de segunda"></label>
+          <button class="btn" type="submit">Asignar al nuevo propietario</button>
+        </form>
+      </details>
+      <% if (propietarios.length) { %>
+        <ol class="timeline mt">
+          <% propietarios.forEach(p => { %>
+            <li class="<%= p.hasta ? '' : 'tl-estado' %>">
+              <div class="tl-meta"><%= h.fecha(p.desde) %> → <%= p.hasta ? h.fecha(p.hasta) : 'actual' %></div>
+              <div class="tl-texto"><a href="/clientes/<%= p.cliente_id %>"><%= p.cliente_nombre %></a><%= p.nota ? ' · ' + p.nota : '' %></div>
+            </li>
+          <% }) %>
+        </ol>
+      <% } %>
+    </section>
+
+    <section class="card">
+      <details class="manual">
+        <summary>Editar datos del motor</summary>
+        <form method="post" action="/motores/<%= m.id %>" class="form">
+          <%- include('../partials/motor-select', { marcas, marcaId: m.marca_id, modeloId: m.modelo_id, prefijo: '' }) %>
+          <label>Número de serie<input name="serial" value="<%= m.serial %>" required class="mono" autocapitalize="characters"></label>
+          <label>Notas<textarea name="notas" rows="2"><%= m.notas || '' %></textarea></label>
+          <button class="btn" type="submit">Guardar</button>
+        </form>
+      </details>
+    </section>
+  </aside>
+</div>
+<%- include('../partials/foot') %>

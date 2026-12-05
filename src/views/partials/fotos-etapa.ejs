@@ -1,0 +1,36 @@
+<%# params: fotos (de una etapa), token, grupo. Galería: fotos grandes con sus comentarios debajo; clic = ver en grande %>
+<% if (fotos.length) { %>
+<div class="fotos-grid">
+  <% fotos.forEach(f => {
+       const src = '/t/' + token + '/fotos/' + f.id;
+       const marcas = (f.anotaciones || []).map(m => ({ cx: m.cx, cy: m.cy, rx: m.rx, ry: m.ry, texto: m.texto || '' }));
+       const t = Math.max(f.ancho, f.alto) * 0.075; %>
+    <figure class="foto-item">
+      <button type="button" class="foto-tile" aria-label="Ver foto en grande<%= f.descripcion ? ': ' + f.descripcion : '' %>"
+              data-foto-grande data-grupo="<%= grupo %>" data-src="<%= src %>" data-ancho="<%= f.ancho %>" data-alto="<%= f.alto %>"
+              data-marcas="<%= JSON.stringify(marcas) %>" data-desc="<%= f.descripcion || '' %>" data-etapa="<%= h.etapaLabel(f.etapa) %>">
+        <img src="<%= src %>" alt="" loading="lazy">
+        <svg viewBox="0 0 <%= f.ancho %> <%= f.alto %>" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <% marcas.forEach((m, i) => { %>
+            <% const nx = Math.min(m.cx + m.rx, f.ancho - t * 0.6), ny = Math.max(m.cy - m.ry, t * 0.6); %><rect x="<%= m.cx - m.rx %>" y="<%= m.cy - m.ry %>" width="<%= m.rx * 2 %>" height="<%= m.ry * 2 %>" class="marca-elipse"/>
+            <text x="<%= nx %>" y="<%= ny %>" font-size="<%= t %>" class="marca-num"><%= i + 1 %></text>
+          <% }) %>
+        </svg>
+        <span class="foto-lupa" aria-hidden="true">⤢</span>
+      </button>
+      <% if (f.descripcion || marcas.some(m => m.texto)) { %>
+        <figcaption>
+          <% if (f.descripcion) { %><div class="foto-tit"><%= f.descripcion %></div><% } %>
+          <% if (marcas.some(m => m.texto)) { %>
+            <ol class="marcas-lista">
+              <% marcas.forEach((m, i) => { if (!m.texto) return; %>
+                <li><span class="marca-n marca-n-sm"><%= i + 1 %></span><span><%= m.texto %></span></li>
+              <% }) %>
+            </ol>
+          <% } %>
+        </figcaption>
+      <% } %>
+    </figure>
+  <% }) %>
+</div>
+<% } %>

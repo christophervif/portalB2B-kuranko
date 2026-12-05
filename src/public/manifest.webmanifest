@@ -1,0 +1,12 @@
+{
+  "name": "Aviante · Portal de servicios",
+  "short_name": "Aviante",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F3D5C",
+  "theme_color": "#0F3D5C",
+  "icons": [
+    { "src": "/static/icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

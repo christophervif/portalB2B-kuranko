@@ -1,0 +1,22 @@
+<%- include('../partials/head', { titulo: nuevo ? 'Nuevo cliente' : 'Editar cliente' }) %>
+<div class="encabezado"><h1><%= nuevo ? 'Nuevo cliente' : 'Editar cliente' %></h1></div>
+<form method="post" action="<%= nuevo ? '/clientes' : '/clientes/' + c.id %>" class="form card">
+  <div class="grid-2">
+    <label>Nombre *<input name="nombre" value="<%= c.nombre || '' %>" required></label>
+    <label>Teléfono / WhatsApp<input name="telefono" type="tel" inputmode="tel" value="<%= c.telefono || '' %>"></label>
+    <label>DNI o RUC<input name="documento" inputmode="numeric" placeholder="8 dígitos (DNI) u 11 (RUC)" value="<%= c.documento || '' %>"></label>
+    <label>Correo<input name="email" type="email" value="<%= c.email || '' %>"></label>
+  </div>
+  <div class="grid-2">
+    <label>Dirección<input name="direccion" value="<%= c.direccion || '' %>"></label>
+    <label>Tipo de cliente <span class="muted small">(define cada cuánto le toca el preventivo)</span>
+      <select name="perfil"><% h.PERFILES.forEach(p => { %><option value="<%= p.key %>" <%= (c.perfil || 'normal') === p.key ? 'selected' : '' %>><%= p.label %></option><% }) %></select>
+    </label>
+  </div>
+  <label>Notas<textarea name="notas" rows="3"><%= c.notas || '' %></textarea></label>
+  <div class="fila">
+    <button class="btn btn-accent" type="submit">Guardar</button>
+    <a class="btn btn-ghost" href="<%= nuevo ? '/clientes' : '/clientes/' + c.id %>">Cancelar</a>
+  </div>
+</form>
+<%- include('../partials/foot') %>

@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0F3D5C">
+  <%- include('partials/iconos') %>
+<%
+  // Vista previa del enlace (WhatsApp, etc.): sin datos personales, solo el número de orden y el estado
+  const porAprobar = o.estado === 'esperando_aprobacion' && !o.aprobado_en && !o.rechazado_en;
+  const ogTitulo = porAprobar ? `Tu presupuesto está listo · ${o.numero}`
+    : o.estado === 'listo' ? `Tu equipo está listo para recoger · ${o.numero}`
+    : o.estado === 'entregado' ? `Servicio entregado · ${o.numero}`
+    : `${o.numero} · ${h.estadoLabel(o.estado)}`;
+  const ogDesc = porAprobar ? 'Revisa el diagnóstico y aprueba el presupuesto desde aquí.'
+    : o.estado === 'entregado' ? 'Revisa el detalle, las fotos y el informe técnico de tu servicio.'
+    : 'Revisa el estado, el detalle y las fotos de tu servicio.';
+%>
+  <title><%= ogTitulo %> · <%= h.nombreTaller() %></title>
+  <meta name="description" content="<%= ogDesc %>">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="<%= h.nombreTaller() %> e-Motor Center">
+  <meta property="og:title" content="<%= ogTitulo %>">
+  <meta property="og:description" content="<%= ogDesc %>">
+  <meta property="og:url" content="<%= base %>/t/<%= o.token %>">
+  <meta property="og:image" content="<%= base %>/static/og-aviante.jpg?v=<%= v %>">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="<%= h.nombreTaller() %> e-Motor Center · Seguimiento de tu servicio">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/static/styles.css?v=<%= v %>">
+</head>
+<body class="publico">
+<header class="pub-hero">
+  <svg class="heromark" viewBox="0 0 160 160" aria-hidden="true"><path d="M12 30 L68 44 L74 54 L80 130 L42 62 Z" fill="#fff"/><path d="M148 30 L92 44 L86 54 L80 130 L118 62 Z" fill="#00A878"/></svg>
+  <div class="pub-hero-in">
+    <%- include('partials/logo', { sub: 'e-Motor Center' }) %>
+    <div class="eyebrow">Seguimiento de tu servicio</div>
+  </div>
+</header>
+<main class="main main-angosto pub-main">
+
+  <section class="card">
+    <div class="muted small">Orden <%= o.numero %> · <%= h.fecha(o.fecha_ingreso) %></div>
+    <h1 class="pub-equipo"><%= h.equipoNombre(o.equipo) %></h1>
+    <div class="muted"><%= o.cliente_nombre %><%= o.kilometraje ? ' · ' + h.miles(o.kilometraje) + ' km' : '' %></div>
+    <div class="pub-estado"><%- include('partials/estado', { estado: o.estado }) %></div>
+
+    <% if (o.estado !== 'cancelado') { // Pasos principales; las esperas solo aparecen si la orden está en una de ellas
+       const claves = ['recibido', 'diagnostico', 'en_reparacion', 'listo', 'entregado'];
+       if (o.estado.startsWith('esperando_')) claves.splice(2, 0, o.estado);
+       const flujo = claves.map(k => h.ESTADO[k]); const idx = flujo.findIndex(e => e.key === o.estado); %>
+      <ol class="pasos">
+        <% flujo.forEach((e, i) => { %>
+          <li class="<%= i < idx ? 'hecho' : i === idx ? 'actual' : '' %>"><% if (i <= idx) { %><a href="#<%= e.key.startsWith('esperando_') ? 'presupuesto' : 'tab-' + ({ recibido: 'ingreso', diagnostico: 'diagnostico', en_reparacion: 'reparacion', listo: 'entrega', entregado: 'entrega' })[e.key] %>" data-ir-seccion><%= e.label %></a><% } else { %><%= e.label %><% } %></li>
+        <% }) %>
+      </ol>
+    <% } %>
+    <% if (o.recepcion.hayIngreso && ['sin_pedir', 'esperando', 'observada'].includes(o.recepcion.tipo) && !['entregado', 'cancelado'].includes(o.estado)) { %>
+      <a class="aviso-recepcion" href="#tab-ingreso" data-ir-seccion>📋 Revisa cómo recibimos tu equipo y confírmalo ›</a>
+    <% } %>
+    <% // Último mensaje escrito por el taller (comentario al cambiar estado o comentario suelto)
+       const msj = o.notas.map(n => ({ n, t: n.tipo === 'nota' ? n.texto : (n.tipo === 'estado' && n.texto.includes(' · ') ? n.texto.split(' · ').slice(1).join(' · ') : '') }))
+         .filter(x => x.t).sort((a, b) => new Date(b.n.creado_en) - new Date(a.n.creado_en))[0]; %>
+    <% if (msj) { %>
+      <div class="msj-taller">
+        <div class="msj-tit">Mensaje del taller <span>· <%= h.fecha(msj.n.creado_en, true) %></span></div>
+        <div class="msj-txt"><%- h.textoRico(msj.t) %></div>
+      </div>
+    <% } %>
+    <% if (o.fecha_estimada && !['entregado','cancelado'].includes(o.estado)) { %>
+      <p>Entrega estimada: <b><%= h.dia(o.fecha_estimada) %></b></p>
+    <% } %>
+  </section>
+
+
+  <%
+    // Fotos agrupadas por etapa del proceso
+    const fotosDe = (etapa) => o.fotos.filter(f => f.etapa === etapa);
+    const ent = o.checklist_entrada || {};
+    const obsIngreso = h.checklistDe(o.equipo_tipo).filter(([k]) => ['obs', 'mal'].includes(ent[k]));
+    const pasosHechos = o.servicios.flatMap(s => s.pasos || []).filter(p => p.hecho_en);
+    const E = o.escenarios;
+    const esperando = o.estado === 'esperando_aprobacion' && !o.aprobado_en && !o.rechazado_en;
+    const lineasVisibles = o.servicios.filter(s => !s.es_credito);
+    const credito = o.servicios.find(s => s.es_credito);
+  %>
+
+  <!-- 1. Problema / servicio solicitado -->
+  <section class="card">
+    <h2 class="pub-seccion">Problema / servicio solicitado</h2>
+    <p><%= o.problema %></p>
+  </section>
+
+  <%
+    // 2. Proceso por pestañas: cada etapa con su texto y sus fotos. Se abre la etapa en la que está la orden.
+    const etapaDeEstado = { recibido: 0, diagnostico: 1, esperando_aprobacion: 1, esperando_repuestos: 1, en_reparacion: 2, listo: 3, entregado: 3, cancelado: 3 };
+    const pestanas = [
+      { key: 'ingreso', label: 'Ingreso del equipo', corto: 'Ingreso', n: 0, fotos: fotosDe('ingreso'), tiene: fotosDe('ingreso').length || obsIngreso.length || ent._obs },
+      { key: 'diagnostico', label: 'Diagnóstico', corto: 'Diagnóstico', n: 1, fotos: fotosDe('diagnostico'), tiene: o.diagnostico || fotosDe('diagnostico').length },
+      { key: 'reparacion', label: 'Reparación', corto: 'Reparación', n: 2, fotos: fotosDe('proceso'), tiene: pasosHechos.length || fotosDe('proceso').length },
+      { key: 'entrega', label: 'Entrega', corto: 'Entrega', n: 3, fotos: fotosDe('entrega'), tiene: fotosDe('entrega').length },
+    ].filter(t => t.tiene);
+    const etapaActual = etapaDeEstado[o.estado] ?? 0;
+    const porDefecto = (pestanas.filter(t => t.n <= etapaActual).pop() || pestanas[0] || {}).key;
+  %>
+  <% if (pestanas.length) { %>
+    <section class="card proceso" id="proceso">
+      <h2 class="pub-seccion">Proceso de tu servicio</h2>
+      <div class="tabs" role="tablist" aria-label="Etapas del servicio">
+        <% pestanas.forEach(t => { const act = t.key === porDefecto; %>
+          <button type="button" class="tab <%= act ? 'activo' : '' %>" role="tab" id="tab-<%= t.key %>" aria-controls="panel-<%= t.key %>" aria-selected="<%= act %>" tabindex="<%= act ? 0 : -1 %>" data-tab="<%= t.key %>">
+            <span class="tab-largo"><%= t.label %></span><span class="tab-corto"><%= t.corto %></span><% if (t.fotos.length) { %> <span class="tab-n"><%= t.fotos.length %></span><% } %>
+          </button>
+        <% }) %>
+      </div>
+
+      <% pestanas.forEach(t => { %>
+        <div class="tab-panel" role="tabpanel" id="panel-<%= t.key %>" aria-labelledby="tab-<%= t.key %>" <%= t.key === porDefecto ? '' : 'hidden' %>>
+          <% if (t.key === 'ingreso') { %>
+            <p class="muted small">Así recibimos tu equipo el <%= h.fecha(o.fecha_ingreso) %>.</p>
+            <% if (obsIngreso.length || ent._obs) { %>
+              <ul class="obs-ingreso">
+                <% obsIngreso.forEach(([k, l]) => { %><li><span class="pill <%= ent[k] === 'mal' ? 'pill-rojo' : 'pill-ambar' %>"><%= h.checkLabel(ent[k]) %></span> <%= l %></li><% }) %>
+                <% if (ent._obs) { %><li><%= ent._obs %></li><% } %>
+              </ul>
+            <% } %>
+          <% } else if (t.key === 'diagnostico') { %>
+            <% if (o.diagnostico) { %><p class="txt-panel"><%= o.diagnostico %></p><% } %>
+          <% } else if (t.key === 'reparacion') { %>
+            <% if (pasosHechos.length) { %>
+              <ul class="hechos-lista">
+                <% pasosHechos.forEach(p => { %><li><span class="hecho-ok">✓</span> <%= p.descripcion %> <span class="muted small">· <%= h.fecha(p.hecho_en) %></span></li><% }) %>
+              </ul>
+            <% } %>
+          <% } %>
+          <%- include('partials/fotos-etapa', { fotos: t.fotos, token: o.token, grupo: t.key }) %>
+          <% if (t.key === 'ingreso') { %>
+            <% const R = o.recepcion; %>
+            <div class="recepcion" id="recepcion">
+              <% if (R.tipo === 'confirmada') { %>
+                <p class="recepcion-ok">✓ Confirmaste cómo entregaste tu equipo el <%= h.fechaHora(R.en) %>.</p>
+              <% } else if (R.tipo === 'tacita') { %>
+                <p class="recepcion-ok">✓ Estado de recepción conforme (no recibimos observaciones dentro de las <%= R.horas %> horas).</p>
+              <% } else if (['entregado', 'cancelado'].includes(o.estado)) { %>
+              <% } else { %>
+                <p><b>¿Así entregaste tu equipo?</b> Revisa las fotos y observaciones de arriba y confírmalo. Esto nos ayuda a ambos a tener claro el estado en que llegó.</p>
+                <% if (R.tipo === 'esperando') { %><p class="small muted">Si no recibimos observaciones antes del <b><%= h.fechaHora(R.vence) %></b>, consideraremos conforme el estado de recepción.</p><% } %>
+                <% if (o.recepcion_observacion) { %><p class="small muted">Tu observación (<%= h.fechaHora(o.recepcion_observacion_en) %>): <%= o.recepcion_observacion %></p><% } %>
+                <form method="post" action="/t/<%= o.token %>/recepcion" class="fila">
+                  <input type="hidden" name="accion" value="confirmar">
+                  <button class="btn btn-accent" type="submit" data-confirmar-click="¿Confirmas que así entregaste tu equipo?">Sí, así entregué mi equipo</button>
+                </form>
+                <details class="mt">
+                  <summary class="small">Tengo una observación</summary>
+                  <form method="post" action="/t/<%= o.token %>/recepcion" class="form mt">
+                    <input type="hidden" name="accion" value="observar">
+                    <textarea name="observacion" rows="3" placeholder="Cuéntanos qué no coincide (por ejemplo: ese rayón ya lo tenía / eso no estaba así)" required></textarea>
+                    <button class="btn" type="submit">Enviar observación</button>
+                  </form>
+                </details>
+              <% } %>
+            </div>
+          <% } %>
+          <% if (t.fotos.length) { %><p class="muted small tab-ayuda">Toca una foto para verla en grande.</p><% } %>
+        </div>
+      <% }) %>
+    </section>
+  <% } %>
+
+  <!-- 4. Presupuesto (detalle, montos según lo que decidas y aprobación) -->
+  <% if (lineasVisibles.length || o.repuestos.length) { %>
+    <section class="card <%= esperando ? 'card-aprobar' : '' %>" id="presupuesto">
+      <h2 class="pub-seccion"><%= esperando ? 'Tu presupuesto' : 'Presupuesto' %></h2>
+      <% if (o.aprobado_en) { %>
+        <div class="flash flash-ok">Aprobado el <%= h.fecha(o.aprobado_en, true) %> · ¡Gracias, empezamos el trabajo!</div>
+      <% } else if (o.rechazado_en) { %>
+        <div class="flash flash-error">No aprobaste el presupuesto (<%= h.fecha(o.rechazado_en, true) %>). Te contactaremos para coordinar la entrega.</div>
+      <% } %>
+
+      <% if (mostrarPrecios) { %>
+        <div class="lineas">
+          <% lineasVisibles.forEach(s => { %>
+            <div class="linea"><div class="linea-desc"><%= s.descripcion %><% if (s.tarifa_hora !== null && s.horas) { %> <span class="muted">· <%= h.horas(s.horas) %></span><% } %></div><div class="linea-valor"><%= h.dinero(s.cantidad * s.precio_unit) %></div></div>
+          <% }) %>
+          <% o.repuestos.forEach(r => { %>
+            <div class="linea"><div class="linea-desc"><%= r.nombre %> <span class="muted">× <%= h.cantidad(r.cantidad) %></span></div><div class="linea-valor"><%= h.dinero(r.cantidad * r.precio_unit) %></div></div>
+          <% }) %>
+          <% if (credito) { %>
+            <div class="linea linea-credito"><div class="linea-desc">Diagnóstico descontado</div><div class="linea-valor txt-verde">− <%= h.dinero(-credito.precio_unit) %></div></div>
+          <% } %>
+        </div>
+
+        <div class="totales">
+          <% if (o.totales.descuento) { %><div class="fila-entre"><span>Descuento</span><span>− <%= h.dinero(o.totales.descuento) %></span></div><% } %>
+
+          <% if (o.rechazado_en) { %>
+            <div class="fila-entre"><span>Presupuesto</span><span class="tachado"><%= h.dinero(E.bruto) %></span></div>
+            <div class="fila-entre total"><span>A pagar</span><span><%= h.dinero(E.siRechaza) %></span></div>
+            <div class="muted small">Solo el diagnóstico<%= E.hechosAparte.length ? ' y lo ya realizado (' + E.hechosAparte.join(', ') + ')' : '' %>.</div>
+          <% } else if (!o.aprobado_en && E.descuentaDiag) { %>
+            <div class="escenarios">
+              <div class="escenario escenario-si">
+                <div class="esc-titulo">Si apruebas</div>
+                <div class="esc-monto"><span class="tachado"><%= h.dinero(E.bruto) %></span> <b><%= h.dinero(E.siAprueba) %></b></div>
+                <div class="esc-nota">Se descuenta el diagnóstico (<%= h.dinero(E.diag) %>).<% if (garantia) { %> Incluye garantía.<% } %></div>
+              </div>
+              <div class="escenario escenario-no">
+                <div class="esc-titulo">Si no apruebas</div>
+                <div class="esc-monto"><b><%= h.dinero(E.siRechaza) %></b></div>
+                <div class="esc-nota">Solo el diagnóstico<%= E.hechosAparte.length ? ' y lo ya realizado' : '' %>.</div>
+              </div>
+            </div>
+          <% } else { %>
+            <div class="fila-entre total"><span>Total</span><span><% if (credito) { %><span class="tachado tachado-sm"><%= h.dinero(E.bruto) %></span> <% } %><%= h.dinero(o.totales.total) %></span></div>
+          <% } %>
+
+          <% if (o.totales.anticipo && !o.rechazado_en) { %>
+            <div class="fila-entre"><span>Abonado</span><span>− <%= h.dinero(o.totales.anticipo) %></span></div>
+            <div class="fila-entre saldo"><span>Saldo</span><span><%= h.dinero((o.aprobado_en || !E.descuentaDiag ? o.totales.total : E.siAprueba) - o.totales.anticipo) %></span></div>
+          <% } %>
+        </div>
+      <% } %>
+
+      <% if (garantia && E.hayTrabajo && !o.rechazado_en) { const g = garantia.match(/^[^.]*\.?/)[0]; const resto = garantia.slice(g.length).trim(); %>
+        <div class="garantia-box">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m8.5 12 2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <div>
+            <div class="garantia-tit"><%= o.aprobado_en ? 'Tu servicio incluye garantía' : 'Si apruebas, incluye garantía' %></div>
+            <div><b><%= g %></b></div>
+            <% if (resto) { %><div class="muted small"><%= resto %></div><% } %>
+          </div>
+        </div>
+      <% } %>
+
+      <% if (esperando) { %>
+        <form method="post" action="/t/<%= o.token %>/aprobacion" class="mt acciones-aprobar-form">
+          <% if (o.recepcion.hayIngreso && !['confirmada', 'tacita'].includes(o.recepcion.tipo)) { %>
+            <label class="check confirma-recepcion <%= faltaRecepcion ? 'falta' : '' %>">
+              <input type="checkbox" name="confirmo_recepcion" value="1" required>
+              <span>Revisé las <a href="#tab-ingreso" data-ir-seccion>fotos de ingreso</a> y confirmo que así entregué mi equipo.</span>
+            </label>
+            <% if (faltaRecepcion) { %><p class="small txt-rojo">Para aprobar, marca la casilla de confirmación de recepción.</p><% } %>
+          <% } %>
+          <div class="fila acciones-aprobar">
+            <button class="btn btn-accent" name="accion" value="aprobar" data-confirmar-click="¿Apruebas el presupuesto? Empezaremos el trabajo.">Aprobar presupuesto</button>
+            <button class="btn" name="accion" value="rechazar" formnovalidate data-confirmar-click="¿Seguro que no apruebas el presupuesto?">No aprobar</button>
+          </div>
+        </form>
+        <p class="muted small mt">¿Dudas? Escríbenos por WhatsApp antes de decidir.</p>
+      <% } %>
+    </section>
+  <% } %>
+
+  <% if (o.notas.length) { %>
+    <section class="card">
+      <h2>Avances</h2>
+      <ol class="timeline">
+        <% o.notas.forEach(n => { %>
+          <li class="tl-<%= n.tipo %>"><div class="tl-meta"><%= h.fecha(n.creado_en, true) %></div><div class="tl-texto"><%- h.textoRico(n.texto) %></div></li>
+        <% }) %>
+      </ol>
+    </section>
+  <% } %>
+  <% if (process.env.TALLER_DATOS) { %><p class="muted small t-centro"><%= process.env.TALLER_DATOS %></p><% } %>
+</main>
+
+<!-- Ventana para ver una foto en grande -->
+<div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-label="Foto">
+  <div class="visor-barra">
+    <div><div class="visor-etapa"></div><div class="visor-pos"></div></div>
+    <button type="button" class="visor-cerrar" data-visor-cerrar aria-label="Cerrar">×</button>
+  </div>
+  <div class="visor-cuerpo">
+    <div class="visor-escena">
+      <div class="visor-foto" title="Toca para acercar"><div class="visor-zoom"><img alt=""><svg preserveAspectRatio="none" aria-hidden="true"></svg></div></div>
+      <button type="button" class="visor-nav visor-ant" data-visor-ant aria-label="Foto anterior">‹</button>
+      <button type="button" class="visor-nav visor-sig" data-visor-sig aria-label="Foto siguiente">›</button>
+    </div>
+    <aside class="visor-info">
+      <div class="visor-desc"></div>
+      <ol class="marcas-lista visor-marcas"></ol>
+      <div class="visor-ayuda">Toca la foto para acercar.</div>
+    </aside>
+  </div>
+  <div class="visor-tira" aria-label="Fotos de esta etapa"></div>
+</div>
+<script src="/static/publico.js?v=<%= v %>"></script>
+</body>
+</html>

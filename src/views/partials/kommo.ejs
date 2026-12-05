@@ -1,0 +1,10 @@
+<%# params: kommo (código o null), kuranko (id o null), largo (opcional). Muestra si el cliente está en Kuranko y tiene Kommo %>
+<% if (typeof kurankoModo === 'undefined' || kurankoModo) { %>
+  <% if (kommo) { %>
+    <span class="pill pill-kommo" title="Código de Kommo: <%= kommo %>">Kommo<%= typeof largo !== 'undefined' && largo ? ' · ' + kommo : ' ✓' %></span>
+  <% } else if (kuranko) { %>
+    <span class="pill pill-ambar" title="Está en Kuranko pero sin código de Kommo">Sin Kommo</span>
+  <% } else { %>
+    <span class="pill pill-gris" title="Este cliente aún no está en Kuranko">No está en Kuranko</span>
+  <% } %>
+<% } %>

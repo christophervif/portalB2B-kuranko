@@ -1,0 +1,139 @@
+<%- include('partials/head', { titulo: 'Ajustes' }) %>
+<div class="encabezado">
+  <div>
+    <h1>Ajustes del taller</h1>
+    <p class="muted">Tarifa de mano de obra y tipos de equipo que atiende <%= h.nombreTaller() %>.</p>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Valor de la hora de trabajo</h2>
+  <form method="post" action="/config/tarifa" class="form fila-form">
+    <label>Tarifa general por hora
+      <input type="number" name="tarifa_hora" value="<%= tarifa %>" min="0" step="any" inputmode="numeric" required>
+    </label>
+    <button class="btn btn-accent" type="submit">Guardar</button>
+  </form>
+  <p class="muted small">Cada servicio del catálogo tiene sus horas: el precio sale de horas × tarifa. Si un tipo de equipo tiene su propia tarifa (por ejemplo, autos), se usa esa. Las órdenes guardan la tarifa del momento, así que cambiarla no altera órdenes anteriores.</p>
+</section>
+
+<section class="card" id="nube">
+  <h2>Copia de fotos e informes en OneDrive</h2>
+  <% if (!nube.configurado) { %>
+    <p class="muted">Para activarla hay que registrar el portal en Microsoft una sola vez y poner <code>MS_CLIENT_ID</code> y <code>MS_CLIENT_SECRET</code> en las variables de Railway. Dirección de retorno a usar en el registro:</p>
+    <p><code class="copiable"><%= retorno %></code> <button type="button" class="btn btn-sm" data-copiar="<%= retorno %>">Copiar</button></p>
+  <% } else if (!nube.activa) { %>
+    <p class="muted">Las fotos (originales y con marcas), las fotos de motores y los informes se copiarán solos en <b>OneDrive › Aplicaciones</b>, ordenados por año y por orden.</p>
+    <a class="btn btn-accent" href="/config/nube/onedrive/conectar">Conectar OneDrive</a>
+  <% } else { %>
+    <div class="flash flash-ok">Conectado a OneDrive<%= nube.cuenta ? ': ' + nube.cuenta : '' %></div>
+    <div class="fila small">
+      <span>Copiados: <b><%= nube.copiados %></b></span>
+      <span>En cola: <b><%= nube.pendientes %></b></span>
+      <span class="<%= nube.errores ? 'txt-rojo' : '' %>">Con error: <b><%= nube.errores %></b></span>
+    </div>
+    <% if (nube.errores && nube.ultimoError) { %><p class="small txt-rojo">Último error: <%= nube.ultimoError %></p><% } %>
+    <div class="fila mt">
+      <form method="post" action="/config/nube/copiar-todo" class="inline"><button class="btn btn-sm" type="submit">Copiar todo lo existente</button></form>
+      <a class="btn btn-sm btn-ghost" href="/config/nube/onedrive/conectar">Reconectar</a>
+      <form method="post" action="/config/nube/desconectar" class="inline" data-confirmar="¿Desconectar OneDrive? Lo ya copiado se queda en tu OneDrive."><button class="btn btn-sm btn-ghost" type="submit">Desconectar</button></form>
+    </div>
+  <% } %>
+</section>
+
+<section class="card" id="espacio">
+  <h2>Espacio en Railway</h2>
+  <% const mb = (b) => (b / 1048576).toLocaleString('es-PE', { maximumFractionDigits: 1 }) + ' MB'; %>
+  <div class="espacio-barras">
+    <div><span>Base de datos (total)</span><b><%= mb(espacio.total) %></b></div>
+    <div><span>Fotos de órdenes (<%= espacio.n_fotos %><%= espacio.n_archivadas ? ', ' + espacio.n_archivadas + ' archivadas' : '' %>)</span><b><%= mb(espacio.fotos) %></b></div>
+    <div><span>PDF de informes</span><b><%= mb(espacio.pdfs) %></b></div>
+    <div><span>Fotos de motores</span><b><%= mb(espacio.motores) %></b></div>
+  </div>
+  <details class="small">
+    <summary>Detalle por tabla</summary>
+    <div class="espacio-barras">
+      <% espacio.tablas.forEach(t => { %><div><span><%= t.nombre %></span><span><%= mb(t.peso) %></span></div><% }) %>
+    </div>
+  </details>
+  <form method="post" action="/config/espacio/compactar" class="mt" data-confirmar="Compactar la base de datos puede tardar unos segundos y mientras tanto las fotos e informes cargan más lento. ¿Continuar?">
+    <button class="btn btn-sm" type="submit">Compactar base de datos</button>
+    <span class="muted small">Devuelve el espacio de los PDF y fotos borrados o reemplazados.</span>
+  </form>
+  <p class="muted small"><b>Informes PDF:</b> se guardan aquí mientras el servicio está abierto. Al marcar la orden como <b>entregada o cancelada</b> pasan a OneDrive y se borran de Railway; desde entonces se abren directo de OneDrive.</p>
+  <p class="muted small"><b>Fotos:</b> en las órdenes entregadas o canceladas hace más del tiempo elegido, y solo si ya tienen copia en OneDrive, quedan en Railway en tamaño reducido (se siguen viendo con sus marcas; el original completo está en OneDrive). Se revisa una vez al día.</p>
+  <form method="post" action="/config/archivo" class="fila">
+    <label class="fila">Reducir fotos de órdenes cerradas hace más de
+      <select name="archivar_meses" style="width:auto">
+        <% [[0,'Nunca'],[1,'1 mes'],[3,'3 meses'],[6,'6 meses'],[12,'12 meses']].forEach(([v,l]) => { %><option value="<%= v %>" <%= espacio.meses === v ? 'selected' : '' %>><%= l %></option><% }) %>
+      </select>
+    </label>
+    <button class="btn btn-sm" type="submit">Guardar</button>
+  </form>
+  <form method="post" action="/config/archivo/ahora" class="mt"><button class="btn btn-sm btn-ghost" type="submit">Archivar ahora</button>
+    <% if (espacio.ultimo) { %><span class="muted small"> Última revisión: <%= h.fecha(espacio.ultimo.en, true) %> · <%= espacio.ultimo.fotos %> fotos, <%= espacio.ultimo.pdfs %> PDF</span><% } %>
+  </form>
+</section>
+
+<section class="card" id="informe">
+  <h2>Informe técnico</h2>
+  <p class="small"><%= iaDisponible ? '✓ Mejora de textos con Claude activa.' : 'Para mejorar los textos con Claude, agrega ANTHROPIC_API_KEY en las variables de Railway.' %></p>
+  <form method="post" action="/config/garantia" class="form">
+    <label>Texto de garantía que sale al final del informe<textarea name="texto_garantia" rows="3"><%= garantia %></textarea></label>
+    <div><button class="btn" type="submit">Guardar</button></div>
+  </form>
+</section>
+
+<section class="card" id="recordatorios">
+  <h2>Recordatorios y diagnóstico</h2>
+  <form method="post" action="/config/recordatorios" class="form">
+    <div class="grid-3">
+      <% h.PERFILES.forEach(p => { %>
+        <label>Cliente <%= p.label.toLowerCase() %>: cada
+          <span class="fila"><input type="number" name="meses_<%= p.key %>" value="<%= meses[p.key] %>" min="1" max="60" style="width:90px"> meses</span>
+        </label>
+      <% }) %>
+    </div>
+    <label class="check"><input type="checkbox" name="diagnostico_acreditable" value="1" <%= acreditable ? 'checked' : '' %>> Descontar el diagnóstico completo cuando el cliente aprueba el trabajo</label>
+    <div><button class="btn btn-accent" type="submit">Guardar</button></div>
+  </form>
+  <p class="muted small">Las marcas y modelos de motor, con su preventivo y overhaul, se configuran en <a href="/config/motores">Marcas y modelos de motor</a>.</p>
+</section>
+
+<section class="card">
+  <div class="card-h"><h2>Tipos de equipo</h2></div>
+  <form method="post" action="/config/tipos" class="form fila-form">
+    <label>Nuevo tipo<input name="nombre" placeholder="Ej: Cuatrimoto, Planta eléctrica, Scooter…" required></label>
+    <button class="btn" type="submit">Agregar tipo</button>
+  </form>
+
+  <div class="tipos-lista">
+    <% tipos.forEach(t => { %>
+      <details class="tipo-bloque <%= t.activo ? '' : 'inactivo' %>" id="tipo-<%= t.key %>">
+        <summary>
+          <b><%= t.nombre %></b>
+          <span class="muted small">
+            <%= t.tarifa_hora !== null ? h.dinero(t.tarifa_hora) + ' / h' : 'tarifa general' %> ·
+            <%= (t.checklist || []).length %> puntos de checklist<%= t.activo ? '' : ' · inactivo' %>
+          </span>
+        </summary>
+        <form method="post" action="/config/tipos/<%= t.key %>" class="form">
+          <div class="grid-2">
+            <label>Nombre<input name="nombre" value="<%= t.nombre %>" required></label>
+            <label>Tarifa por hora propia <span class="muted small">(vacío = general)</span>
+              <input type="number" name="tarifa_hora" value="<%= t.tarifa_hora ?? '' %>" min="0" step="any" inputmode="numeric">
+            </label>
+          </div>
+          <label>Checklist de entrada y salida <span class="muted small">(un punto por línea)</span>
+            <textarea name="checklist" rows="<%= Math.max(5, (t.checklist || []).length + 1) %>"><%= (t.checklist || []).map(i => i.l).join('\n') %></textarea>
+          </label>
+          <div class="fila-entre">
+            <label class="check"><input type="checkbox" name="activo" value="1" <%= t.activo ? 'checked' : '' %>> Activo</label>
+            <button class="btn btn-accent" type="submit">Guardar</button>
+          </div>
+        </form>
+      </details>
+    <% }) %>
+  </div>
+</section>
+<%- include('partials/foot') %>

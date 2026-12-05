@@ -1,0 +1,11 @@
+<%# params: sub (texto pequeño bajo el nombre), oscuro (true = para fondo claro) %>
+<span class="logo <%= typeof oscuro !== 'undefined' && oscuro ? 'logo-oscuro' : '' %>">
+  <svg class="logo-mark" viewBox="0 0 160 160" aria-hidden="true">
+    <path d="M12 30 L68 44 L74 54 L80 130 L42 62 Z" class="logo-ala-izq"/>
+    <path d="M148 30 L92 44 L86 54 L80 130 L118 62 Z" fill="#00A878"/>
+  </svg>
+  <span class="logo-txt">
+    <span class="logo-nombre"><%= h.nombreTaller().toUpperCase() %></span>
+    <span class="logo-sub"><%= typeof sub !== 'undefined' && sub ? sub : 'e-Motor Center' %></span>
+  </span>
+</span>

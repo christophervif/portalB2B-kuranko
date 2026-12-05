@@ -1,0 +1,16 @@
+<a class="fila-orden" href="/ordenes/<%= o.id %>">
+  <div class="fo-top">
+    <span class="fo-num"><%= h.numeroOrden(o.id) %></span>
+    <%- include('estado', { estado: o.estado }) %>
+  </div>
+  <div class="fo-cliente"><%= o.cliente_nombre %></div>
+  <div class="fo-equipo"><span class="tag tag-<%= o.equipo_tipo %>"><%= h.tipoLabel(o.equipo_tipo) %></span> <%= [o.equipo_marca, o.equipo_modelo].filter(Boolean).join(' ') %><% if (o.equipo_placa) { %> <span class="placa"><%= o.equipo_placa %></span><% } %></div>
+  <div class="fo-problema"><%= o.problema %></div>
+  <div class="fo-meta">
+    <span>Ingresó <%= h.fecha(o.fecha_ingreso) %></span>
+    <% if (o.fecha_estimada) { const vencida = new Date(o.fecha_estimada) < new Date(new Date().toDateString()) && !['entregado','cancelado','listo'].includes(o.estado); %>
+      <span class="<%= vencida ? 'txt-rojo' : '' %>">Entrega <%= h.dia(o.fecha_estimada) %></span>
+    <% } %>
+    <% if (o.mecanico_nombre) { %><span><%= o.mecanico_nombre %></span><% } %>
+  </div>
+</a>

@@ -1,0 +1,53 @@
+<%- include('partials/head', { titulo: 'Conexión al stock' }) %>
+<div class="encabezado">
+  <div>
+    <h1>Conexión al stock</h1>
+    <p class="muted">Este sistema solo <b>lee</b> el inventario del sistema de ventas. Nunca lo modifica.</p>
+  </div>
+</div>
+
+<section class="card">
+  <div class="fila-entre">
+    <div>
+      <div class="muted small">Modo</div>
+      <div class="big-sm"><%= { kuranko: 'Kuranko', db: 'Base de datos', api: 'API', demo: 'Demo' }[info.modo] %></div>
+    </div>
+    <span class="pill <%= info.ok ? 'pill-verde' : 'pill-rojo' %>"><%= info.ok ? 'Conectado' : 'Error' %></span>
+  </div>
+  <p class="muted"><%= info.detalle %></p>
+  <p class="<%= info.ok ? 'muted' : 'txt-rojo' %>"><%= info.mensaje %></p>
+
+  <% if (info.muestra.length) { %>
+    <h2>Muestra de productos</h2>
+    <div class="tabla-wrap">
+      <table class="tabla">
+        <thead><tr><th>SKU</th><th>Nombre</th><th class="num">Stock</th><th class="num">Precio</th></tr></thead>
+        <tbody>
+          <% info.muestra.forEach(p => { %><tr><td class="mono"><%= p.sku %></td><td><%= p.nombre %></td><td class="num"><%= p.stock ?? '—' %></td><td class="num"><%= p.precio === null ? '—' : h.dinero(p.precio) %></td></tr><% }) %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<section class="card">
+  <h2>Cómo se configura</h2>
+  <p>Se hace con variables de entorno en Railway (pestaña <b>Variables</b> del servicio):</p>
+  <h3>Con Kuranko (recomendado)</h3>
+  <ul class="lista-ayuda">
+    <li><code>KRNKDATABASE_URL</code>: <code>mysql://usuario:clave@host:puerto/railway</code> de la base de Kuranko (con un usuario de solo lectura).</li>
+    <li><code>STOCK_ETIQUETA</code> (opcional): etiqueta de los productos que se muestran. Por defecto <code>Ebike</code>; varias separadas por coma.</li>
+    <li>Solo salen productos <b>simples</b> y <b>variaciones</b> activos. El stock es lo disponible en almacenes y tienda propios (sin consignación ni cuarentena); debajo se ve dónde está cada unidad.</li>
+    <li>Al buscar un cliente en una orden nueva también salen los clientes de Kuranko; al elegirlo se copia aquí.</li>
+  </ul>
+  <h3>Con otra base de datos o API</h3>
+  <ul class="lista-ayuda">
+    <li><code>STOCK_DATABASE_URL</code>: la URL de la base de datos del sistema de ventas. Mejor si es un usuario de solo lectura.</li>
+    <li><code>STOCK_TABLA</code>: tabla de productos (por defecto <code>products</code>).</li>
+    <li><code>STOCK_COL_SKU</code>, <code>STOCK_COL_NOMBRE</code>, <code>STOCK_COL_STOCK</code>, <code>STOCK_COL_PRECIO</code>: nombres de las columnas.</li>
+    <li><code>STOCK_FILTRO_SQL</code> (opcional): por ejemplo <code>active = true</code>.</li>
+    <li>O, si tu sistema tiene un endpoint: <code>STOCK_API_URL</code> y <code>STOCK_API_KEY</code>.</li>
+  </ul>
+  <p class="muted small">Después de cambiar variables, Railway reinicia el servicio solo. Vuelve a esta página para comprobar.</p>
+</section>
+<%- include('partials/foot') %>

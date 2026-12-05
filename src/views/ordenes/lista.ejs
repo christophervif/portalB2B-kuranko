@@ -1,0 +1,25 @@
+<%- include('../partials/head', { titulo: 'Órdenes' }) %>
+<div class="encabezado">
+  <h1>Órdenes de servicio</h1>
+  <form class="buscar" action="/ordenes" method="get">
+    <input type="hidden" name="estado" value="<%= estado %>">
+    <input type="search" name="q" value="<%= q %>" placeholder="Número, cliente, teléfono, marca, serial…">
+  </form>
+</div>
+
+<div class="chips">
+  <a class="chip <%= !estado ? 'activo' : '' %>" href="/ordenes<%= q ? '?q=' + encodeURIComponent(q) : '' %>">Todas</a>
+  <a class="chip <%= estado === 'activas' ? 'activo' : '' %>" href="/ordenes?estado=activas<%= q ? '&q=' + encodeURIComponent(q) : '' %>">En taller</a>
+  <% h.ESTADOS.forEach(e => { %>
+    <a class="chip <%= estado === e.key ? 'activo' : '' %>" href="/ordenes?estado=<%= e.key %><%= q ? '&q=' + encodeURIComponent(q) : '' %>"><%= e.label %></a>
+  <% }) %>
+</div>
+
+<% if (!ordenes.length) { %>
+  <div class="vacio-sm"><p class="muted">No hay órdenes con ese filtro.</p></div>
+<% } else { %>
+  <div class="lista-ordenes grid-ordenes">
+    <% ordenes.forEach(o => { %><%- include('../partials/fila-orden', { o }) %><% }) %>
+  </div>
+<% } %>
+<%- include('../partials/foot') %>

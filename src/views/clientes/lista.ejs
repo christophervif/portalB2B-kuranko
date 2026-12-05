@@ -1,0 +1,54 @@
+<%- include('../partials/head', { titulo: 'Clientes' }) %>
+<div class="encabezado">
+  <h1>Clientes</h1>
+  <div class="fila">
+    <form class="buscar" action="/clientes" method="get"><input type="search" name="q" value="<%= q %>" placeholder="Nombre, teléfono, documento…"></form>
+    <a class="btn" href="/clientes/nuevo">+ Cliente</a>
+  </div>
+</div>
+<% if (kuranko) { %><h2 class="sub-lista">En este sistema <span class="muted small">(<%= clientes.length %>)</span></h2><% } %>
+<% if (!clientes.length) { %>
+  <div class="vacio-sm"><p class="muted"><%= q ? 'No se encontraron clientes.' : 'Aún no hay clientes. Se crean solos al registrar una orden.' %></p></div>
+<% } else { %>
+  <div class="lista-simple card">
+    <% clientes.forEach(c => { %>
+      <a class="item" href="/clientes/<%= c.id %>">
+        <div>
+          <b><%= c.nombre %></b> <%- include('../partials/kommo', { kommo: c.kommo_id, kuranko: c.kuranko_id }) %>
+          <div class="muted small"><%= [c.telefono, c.documento].filter(Boolean).join(' · ') %></div>
+        </div>
+        <div class="muted small t-der"><%= c.n_equipos %> equipo<%= c.n_equipos === 1 ? '' : 's' %> · <%= c.n_ordenes %> orden<%= c.n_ordenes === 1 ? '' : 'es' %><% if (c.ultima) { %><br>Última: <%= h.fecha(c.ultima) %><% } %></div>
+      </a>
+    <% }) %>
+  </div>
+<% } %>
+
+<% if (kuranko) { %>
+  <h2 class="sub-lista">En Kuranko</h2>
+  <% if (kuranko.error) { %>
+    <div class="card"><p class="txt-rojo small">No se pudo consultar Kuranko: <%= kuranko.error %></p></div>
+  <% } else if (!kuranko.clientes.length) { %>
+    <div class="vacio-sm"><p class="muted"><%= q ? 'No hay más coincidencias en Kuranko.' : 'No hay clientes de Kuranko por mostrar en esta página.' %></p></div>
+  <% } else { %>
+    <p class="muted small">Coincidencias en Kuranko que aún no están aquí. Al abrir uno, se copia a este sistema con sus datos y su código de Kommo.</p>
+    <div class="lista-simple card">
+      <% kuranko.clientes.forEach(k => { %>
+        <a class="item" href="/clientes/kuranko/<%= k.kuranko_id %>">
+          <div>
+            <b><%= k.nombre %></b> <span class="pill pill-kuranko">Kuranko</span> <%- include('../partials/kommo', { kommo: k.kommo_id, kuranko: k.kuranko_id }) %>
+            <div class="muted small"><%= [k.telefono, k.documento, k.email].filter(Boolean).join(' · ') %></div>
+          </div>
+          <div class="muted small t-der">Abrir ›</div>
+        </a>
+      <% }) %>
+    </div>
+  <% } %>
+  <% if (!kuranko.error && (kuranko.pagina > 1 || kuranko.hayMas)) { const base = '/clientes?' + (q ? 'q=' + encodeURIComponent(q) + '&' : '') + 'kp='; %>
+    <div class="fila paginas">
+      <% if (kuranko.pagina > 1) { %><a class="btn btn-sm" href="<%= base + (kuranko.pagina - 1) %>">‹ Anteriores</a><% } %>
+      <span class="muted small">Página <%= kuranko.pagina %></span>
+      <% if (kuranko.hayMas) { %><a class="btn btn-sm" href="<%= base + (kuranko.pagina + 1) %>">Siguientes ›</a><% } %>
+    </div>
+  <% } %>
+<% } %>
+<%- include('../partials/foot') %>

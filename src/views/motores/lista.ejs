@@ -1,0 +1,32 @@
+<%- include('../partials/head', { titulo: 'Motores' }) %>
+<div class="encabezado">
+  <div>
+    <h1>Motores registrados</h1>
+    <p class="muted">Cada motor se identifica por su número de serie y guarda su historial de servicios y propietarios.</p>
+  </div>
+  <div class="fila">
+    <form class="buscar" action="/motores" method="get"><input type="search" name="q" value="<%= q %>" placeholder="Serial, cliente, marca o modelo…"></form>
+    <a class="btn" href="/motores/nuevo">+ Motor</a>
+    <% if (user.rol === 'admin') { %><a class="btn btn-ghost" href="/config/motores">Marcas y modelos</a><% } %>
+  </div>
+</div>
+<% if (!motores.length) { %>
+  <div class="vacio-sm"><p class="muted"><%= q ? 'No se encontraron motores.' : 'Aún no hay motores. Se registran al crear una orden o con "+ Motor".' %></p></div>
+<% } else { %>
+  <div class="lista-simple card">
+    <% motores.forEach(m => { %>
+      <a class="item" href="/motores/<%= m.id %>">
+        <div class="fila item-motor">
+          <% if (m.tiene_foto) { %><img class="mini-foto" src="/motores/<%= m.id %>/foto" alt="" loading="lazy"><% } else { %><span class="mini-foto mini-vacia">📷</span><% } %>
+          <div>
+            <b><%= m.marca %> <%= m.modelo || '' %></b>
+            <div class="mono small">S/N <%= m.serial %></div>
+            <div class="muted small"><%= m.cliente_nombre || 'Sin propietario' %></div>
+          </div>
+        </div>
+        <div class="muted small t-der"><%= m.n_ordenes %> servicio<%= m.n_ordenes === 1 ? '' : 's' %><% if (m.ultimo_servicio) { %><br>Último: <%= h.fecha(m.ultimo_servicio) %><% } %></div>
+      </a>
+    <% }) %>
+  </div>
+<% } %>
+<%- include('../partials/foot') %>

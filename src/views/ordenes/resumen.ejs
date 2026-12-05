@@ -1,0 +1,96 @@
+<%- include('../partials/head', { titulo: 'Resumen ' + o.numero }) %>
+<%
+  // Texto tabulado para pegar en el sistema de ventas o en una hoja de cálculo
+  const filas = [['SKU', 'Producto', 'Cantidad', 'Precio unitario', 'Subtotal']];
+  o.repuestos.forEach(r => filas.push([r.sku || '', r.nombre, h.cantidad(r.cantidad), r.precio_unit, r.cantidad * r.precio_unit]));
+  // Mano de obra por horas: cantidad = horas y precio = tarifa (así se registra igual en ventas)
+  const mo = (s) => s.tarifa_hora !== null && s.horas ? { cant: s.horas, precio: s.tarifa_hora, unidad: 'h' } : { cant: s.cantidad, precio: s.precio_unit, unidad: '' };
+  o.servicios.forEach(s => { const m = mo(s); filas.push([skuManoObra, 'Mano de obra: ' + s.descripcion, h.cantidad(m.cant), m.precio, s.cantidad * s.precio_unit]); });
+  const tsv = filas.map(f => f.join('\t')).join('\n');
+  const soloSkus = o.repuestos.filter(r => r.sku).map(r => `${r.sku}\t${h.cantidad(r.cantidad)}`).join('\n');
+%>
+<div class="no-print">
+  <a class="link" href="/ordenes/<%= o.id %>">← Volver a la orden</a>
+</div>
+
+<div class="encabezado">
+  <div>
+    <h1>Resumen para ventas · <%= o.numero %></h1>
+    <div class="muted"><%= o.cliente_nombre %><% if (o.cliente_documento) { %> · Doc. <%= o.cliente_documento %><% } %> · <%= h.equipoNombre(o.equipo) %> · <%- include('../partials/estado', { estado: o.estado }) %></div>
+  </div>
+</div>
+
+<% if (o.ventas_registrado_en) { %>
+  <div class="flash flash-ok">Ya registrado en ventas el <%= h.fecha(o.ventas_registrado_en, true) %><%= o.ventas_registrado_por_nombre ? ' por ' + o.ventas_registrado_por_nombre : '' %>.</div>
+<% } %>
+
+<section class="card">
+  <div class="card-h"><h2>Repuestos a registrar</h2><span class="muted"><%= o.repuestos.length %> producto<%= o.repuestos.length === 1 ? '' : 's' %></span></div>
+  <% if (!o.repuestos.length) { %>
+    <p class="muted">Esta orden no usó repuestos.</p>
+  <% } else { %>
+    <div class="tabla-wrap">
+      <table class="tabla">
+        <thead><tr><th>SKU</th><th>Producto</th><th class="num">Cant.</th><th class="num">Precio</th><th class="num">Subtotal</th></tr></thead>
+        <tbody>
+          <% o.repuestos.forEach(r => { %>
+            <tr>
+              <td class="mono sku"><%= r.sku || '—' %><% if (r.origen === 'manual') { %> <span class="pill pill-ambar">manual</span><% } %></td>
+              <td><%= r.nombre %></td>
+              <td class="num"><b><%= h.cantidad(r.cantidad) %></b></td>
+              <td class="num"><%= h.dinero(r.precio_unit) %></td>
+              <td class="num"><%= h.dinero(r.cantidad * r.precio_unit) %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+        <tfoot><tr><td colspan="4">Total repuestos</td><td class="num"><%= h.dinero(o.totales.repuestos) %></td></tr></tfoot>
+      </table>
+    </div>
+    <% if (o.repuestos.some(r => r.origen === 'manual')) { %>
+      <p class="small muted">Los marcados como <b>manual</b> no se tomaron del stock: verifica el producto en el sistema de ventas.</p>
+    <% } %>
+  <% } %>
+</section>
+
+<section class="card">
+  <div class="card-h"><h2>Mano de obra</h2><span class="muted"><%= skuManoObra ? 'SKU ' + skuManoObra : '' %></span></div>
+  <% if (!o.servicios.length) { %>
+    <p class="muted">Sin mano de obra registrada.</p>
+  <% } else { %>
+    <div class="tabla-wrap">
+      <table class="tabla">
+        <thead><tr><th>Servicio</th><th class="num">Horas / cant.</th><th class="num">Valor unit.</th><th class="num">Subtotal</th></tr></thead>
+        <tbody>
+          <% o.servicios.forEach(s => { const m = mo(s); %>
+            <tr><td><%= s.descripcion %> <span class="muted small">· <%= h.categoriaLabel(s.categoria) %></span></td><td class="num"><b><%= m.unidad ? h.horas(m.cant) : h.cantidad(m.cant) %></b></td><td class="num"><%= h.dinero(m.precio) %><%= m.unidad ? ' / h' : '' %></td><td class="num"><%= h.dinero(s.cantidad * s.precio_unit) %></td></tr>
+          <% }) %>
+        </tbody>
+        <tfoot><tr><td colspan="3">Total mano de obra</td><td class="num"><%= h.dinero(o.totales.servicios) %></td></tr></tfoot>
+      </table>
+    </div>
+  <% } %>
+</section>
+
+<section class="card totales totales-resumen">
+  <% if (o.totales.descuento) { %><div class="fila-entre"><span>Descuento</span><span>− <%= h.dinero(o.totales.descuento) %></span></div><% } %>
+  <div class="fila-entre total"><span>Total a cobrar</span><span><%= h.dinero(o.totales.total) %></span></div>
+  <% if (o.totales.anticipo) { %>
+    <div class="fila-entre"><span>Anticipo ya recibido</span><span>− <%= h.dinero(o.totales.anticipo) %></span></div>
+    <div class="fila-entre saldo"><span>Saldo</span><span><%= h.dinero(o.totales.saldo) %></span></div>
+  <% } %>
+</section>
+
+<div class="acciones no-print">
+  <% if (soloSkus) { %><button type="button" class="btn" data-copiar="<%= soloSkus %>">Copiar SKU y cantidades</button><% } %>
+  <button type="button" class="btn" data-copiar="<%= tsv %>">Copiar tabla completa</button>
+  <button type="button" class="btn" onclick="window.print()">Imprimir</button>
+  <form method="post" action="/ordenes/<%= o.id %>/ventas" class="inline">
+    <% if (o.ventas_registrado_en) { %>
+      <input type="hidden" name="accion" value="desmarcar">
+      <button class="btn btn-ghost" type="submit">Desmarcar registro</button>
+    <% } else { %>
+      <button class="btn btn-accent" type="submit">Marcar como registrado en ventas</button>
+    <% } %>
+  </form>
+</div>
+<%- include('../partials/foot') %>

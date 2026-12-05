@@ -1,0 +1,128 @@
+<%- include('../partials/head', { titulo: c.nombre }) %>
+<div class="encabezado">
+  <div>
+    <h1><%= c.nombre %> <span class="tag"><%= h.perfilLabel(c.perfil) %></span></h1>
+    <% if (kurankoActivo) { %>
+      <div class="estado-crm">
+        <%- include('../partials/kommo', { kommo: c.kommo_id, kuranko: c.kuranko_id, largo: true }) %>
+        <% if (!c.kuranko_id) { %><span class="muted small">Se vincula solo cuando lo registren en Kuranko con el mismo DNI/RUC o teléfono.</span>
+        <% } else if (!c.kommo_id) { %><span class="muted small">Cuando le asignen el código de Kommo en Kuranko, aparecerá aquí solo.</span><% } %>
+      </div>
+    <% } %>
+    <div class="muted">
+      <% if (c.telefono) { %><a href="tel:<%= c.telefono %>"><%= c.telefono %></a> · <a target="_blank" rel="noopener" href="<%= h.waLink(c.telefono, '') %>">WhatsApp</a><% } %>
+      <% if (c.documento) { %> · <%= h.tipoDocumento(c.documento) %> <%= c.documento %><% } %>
+      <% if (c.email) { %> · <%= c.email %><% } %>
+    </div>
+    <% if (c.direccion) { %><div class="muted small"><%= c.direccion %></div><% } %>
+  </div>
+  <div class="fila">
+    <a class="btn" href="/clientes/<%= c.id %>/editar">Editar</a>
+    <a class="btn btn-accent" href="/ordenes/nueva?cliente_id=<%= c.id %>">+ Nueva orden</a>
+  </div>
+</div>
+<% if (c.notas) { %><div class="card nota-cliente"><%= c.notas %></div><% } %>
+<% const esAdmin = user && user.rol === 'admin'; %>
+<% if (duplicados.length && esAdmin) { %>
+  <section class="card card-aviso">
+    <h2>¿Es la misma persona? Hay <%= duplicados.length === 1 ? 'otro cliente' : duplicados.length + ' clientes' %> en Aviante con el mismo DNI/RUC o teléfono</h2>
+    <p class="muted small">Al combinar, <b><%= c.nombre %></b> se queda con todo (órdenes, equipos y motores) y el otro se borra. Si prefieres quedarte con el otro, ábrelo y combina desde su ficha.</p>
+    <div class="lista-simple">
+      <% duplicados.forEach(d => { %>
+        <div class="item">
+          <div>
+            <a href="/clientes/<%= d.id %>"><b><%= d.nombre %></b></a> <%- include('../partials/kommo', { kommo: d.kommo_id, kuranko: d.kuranko_id }) %>
+            <div class="muted small"><%= [d.telefono, d.documento].filter(Boolean).join(' · ') %> · <%= d.n_ordenes %> orden<%= d.n_ordenes === 1 ? '' : 'es' %></div>
+          </div>
+          <form method="post" action="/clientes/<%= c.id %>/combinar" data-confirmar="¿Combinar «<%= d.nombre %>» en «<%= c.nombre %>»? <%= d.nombre %> se borrará y todo lo suyo pasará a <%= c.nombre %>.">
+            <input type="hidden" name="otro_id" value="<%= d.id %>">
+            <button class="btn btn-sm" type="submit">Combinar aquí</button>
+          </form>
+        </div>
+      <% }) %>
+    </div>
+  </section>
+<% } %>
+<% if (cuentasKuranko.length > 1) { %>
+  <section class="card card-aviso">
+    <h2>En Kuranko hay <%= cuentasKuranko.length %> cuentas con este <%= cuentasKuranko[0].por === 'documento' ? h.tipoDocumento(c.documento) : 'teléfono' %></h2>
+    <p class="muted small">Aviante usa la que dice «En uso». Lo ideal es unificarlas en Kuranko: cuando quede una sola, Aviante se pasa a esa sola al abrir esta ficha.</p>
+    <div class="lista-simple">
+      <% cuentasKuranko.forEach(k => { const usada = Number(c.kuranko_id) === k.kuranko_id; %>
+        <div class="item">
+          <div>
+            <b><%= k.nombre %></b> <%- include('../partials/kommo', { kommo: k.kommo_id, kuranko: k.kuranko_id, largo: true }) %>
+            <div class="muted small"><%= [k.telefono, k.documento].filter(Boolean).join(' · ') %> · cuenta Kuranko #<%= k.kuranko_id %></div>
+          </div>
+          <div>
+            <% if (usada) { %><span class="pill pill-verde">En uso</span>
+            <% } else { %><form method="post" action="/clientes/<%= c.id %>/kuranko/<%= k.kuranko_id %>"><button class="btn btn-sm" type="submit">Usar esta</button></form><% } %>
+          </div>
+        </div>
+      <% }) %>
+    </div>
+  </section>
+<% } %>
+
+<div class="dos-col">
+  <section class="card">
+    <div class="card-h"><h2>Historial de servicios</h2><span class="muted"><%= ordenes.length %></span></div>
+    <% if (!ordenes.length) { %><p class="muted">Sin órdenes todavía.</p><% } %>
+    <div class="lista-simple">
+      <% ordenes.forEach(o => { %>
+        <a class="item" href="/ordenes/<%= o.id %>">
+          <div>
+            <b><%= h.numeroOrden(o.id) %></b> · <%= h.tipoLabel(o.equipo_tipo) %> <%= [o.equipo_marca, o.equipo_modelo].filter(Boolean).join(' ') %><% if (o.equipo_placa) { %> <span class="placa"><%= o.equipo_placa %></span><% } %>
+            <div class="muted small recorte"><%= o.problema %></div>
+          </div>
+          <div class="t-der"><%- include('../partials/estado', { estado: o.estado }) %><div class="muted small"><%= h.fecha(o.fecha_ingreso) %></div></div>
+        </a>
+      <% }) %>
+    </div>
+  </section>
+
+  <aside class="col-lateral">
+    <section class="card">
+      <div class="card-h"><h2>Motores</h2><a class="link" href="/motores/nuevo?cliente_id=<%= c.id %>">+ Registrar</a></div>
+      <% if (!motores.length) { %><p class="muted">Sin motores registrados.</p><% } %>
+      <div class="lista-simple">
+        <% motores.forEach(m => { %>
+          <a class="item" href="/motores/<%= m.id %>">
+            <div><b><%= m.marca %> <%= m.modelo || '' %></b><div class="mono small muted">S/N <%= m.serial %></div></div>
+            <div class="muted small t-der"><%= m.ultimo ? 'Último: ' + h.fecha(m.ultimo) : 'Sin servicios' %></div>
+          </a>
+        <% }) %>
+      </div>
+    </section>
+    <section class="card">
+      <div class="card-h"><h2>Equipos</h2><a class="link" href="/clientes/<%= c.id %>/equipos/nuevo">+ Agregar</a></div>
+      <% if (!equipos.length) { %><p class="muted">Sin equipos registrados.</p><% } %>
+      <div class="lista-simple">
+        <% equipos.forEach(e => { %>
+          <a class="item" href="/equipos/<%= e.id %>">
+            <div><span class="tag tag-<%= e.tipo %>"><%= h.tipoLabel(e.tipo) %></span> <b><%= [e.marca, e.modelo, e.anio].filter(Boolean).join(' ') || 'Sin marca' %></b><% if (e.placa) { %> <span class="placa"><%= e.placa %></span><% } %>
+              <div class="muted small"><%= [e.serial && 'S/N ' + e.serial, e.color].filter(Boolean).join(' · ') %></div>
+            </div>
+            <div class="muted small"><%= e.n_ordenes %> serv.</div>
+          </a>
+        <% }) %>
+      </div>
+    </section>
+    <% if (esAdmin) { %>
+      <section class="card">
+        <details>
+          <summary><b>Combinar con otro cliente</b></summary>
+          <p class="muted small">Si registraste a la misma persona dos veces, búscala y combínala aquí: <b><%= c.nombre %></b> se queda con sus órdenes, equipos y motores, y la otra se borra.</p>
+          <form method="post" action="/clientes/<%= c.id %>/combinar" class="form elegir-cliente" data-texto="Se combinará" data-excluir="<%= c.id %>" data-confirmar="¿Combinar el cliente elegido en «<%= c.nombre %>»? El otro se borrará y todo lo suyo pasará aquí.">
+            <input type="hidden" name="otro_id" class="cliente-id" required>
+            <input type="search" class="cliente-buscar" placeholder="Buscar por nombre, teléfono o DNI/RUC…" autocomplete="off">
+            <div class="resultados cliente-resultados"></div>
+            <div class="cliente-elegido small"></div>
+            <button class="btn" type="submit">Combinar en este cliente</button>
+          </form>
+        </details>
+      </section>
+    <% } %>
+  </aside>
+</div>
+<%- include('../partials/foot') %>

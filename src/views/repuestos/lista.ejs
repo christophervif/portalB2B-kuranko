@@ -1,0 +1,131 @@
+<%- include('../partials/head', { titulo: modelo ? 'Repuestos ' + modelo.marca + ' ' + modelo.nombre : 'Repuestos' }) %>
+<% const codigoPrincipal = (id) => (codigos[id] || [])[0]; %>
+<div class="encabezado">
+  <div>
+    <div class="eyebrow eyebrow-claro">Catálogo de identificación</div>
+    <h1><%= modelo ? modelo.marca + ' ' + modelo.nombre : 'Repuestos de motores' %></h1>
+    <p class="muted"><%= modelo ? 'Piezas de este motor por su posición en el despiece.' : 'Cada pieza por su posición en el motor, su nombre genérico y lo que también sirve.' %></p>
+  </div>
+  <div class="fila">
+    <form class="buscar" action="/repuestos" method="get">
+      <input type="search" name="q" value="<%= q %>" placeholder="Código, medida o nombre: 6805, 34x47, PLB20122…" aria-label="Buscar en todos los motores">
+    </form>
+    <a class="btn" href="/repuestos/nueva<%= modelo ? '?modelo=' + modelo.id : '' %>">+ Pieza</a>
+  </div>
+</div>
+
+<div class="rp-layout">
+  <nav class="card rp-motores" aria-label="Motores">
+    <% if (!marcas.length) { %><p class="muted small">Todavía no hay piezas cargadas.</p><% } %>
+    <% marcas.forEach(ma => { %>
+      <div class="rp-marca">
+        <div class="rp-marca-nombre"><%= ma.nombre %></div>
+        <% ma.modelos.forEach(mo => { %>
+          <a class="rp-modelo <%= modelo && modelo.id === mo.id && !q ? 'activo' : '' %>" href="/repuestos?modelo=<%= mo.id %>">
+            <span><%= mo.nombre %></span>
+            <span class="rp-modelo-meta"><%= mo.piezas %> · <%= mo.seguras %> seguras</span>
+          </a>
+        <% }) %>
+      </div>
+    <% }) %>
+  </nav>
+
+  <div class="rp-contenido">
+    <% if (q) { %>
+      <div class="card fila-entre">
+        <h2 class="sin-margen"><%= piezas.length %> pieza<%= piezas.length === 1 ? '' : 's' %> con «<%= q %>» en todos los motores</h2>
+        <a class="btn btn-sm" href="/repuestos">Limpiar</a>
+      </div>
+    <% } else if (modelo) { %>
+      <section class="card rp-cabecera">
+        <div class="rp-stats">
+          <div class="rp-stat"><b><%= resumen.total %></b><span>piezas</span></div>
+          <div class="rp-stat rp-stat-azul"><b><%= resumen.seguras %></b><span>medida segura</span></div>
+          <div class="rp-stat rp-stat-ambar"><b><%= resumen.medir %></b><span>por medir</span></div>
+          <div class="rp-stat rp-stat-gris"><b><%= resumen.sinMedida %></b><span>sin medida</span></div>
+        </div>
+        <% if (modelo.nota) { %><div class="flash flash-aviso mt"><%= modelo.nota %></div><% } %>
+      </section>
+
+      <section class="card rp-despiece">
+        <div class="card-h"><h2>Despiece</h2><% if (modelo.tiene_despiece) { %><span class="muted small">Actualizado <%= h.fecha(modelo.despiece_en) %></span><% } %></div>
+        <% if (modelo.tiene_despiece) { %>
+          <a href="/repuestos/despiece/<%= modelo.id %>" target="_blank"><img class="rp-despiece-img" src="/repuestos/despiece/<%= modelo.id %>?t=<%= new Date(modelo.despiece_en).getTime() %>" alt="Despiece del <%= modelo.marca %> <%= modelo.nombre %> con las posiciones numeradas"></a>
+        <% } else { %>
+          <p class="muted">Sube una foto propia del motor abierto con cada posición numerada, como en las órdenes. Los números deben coincidir con la columna «Pos.».</p>
+        <% } %>
+        <div class="subir-foto-motor" data-url="/repuestos/despiece/<%= modelo.id %>">
+          <label class="btn btn-sm <%= modelo.tiene_despiece ? '' : 'btn-accent' %> btn-archivo">📷 <%= modelo.tiene_despiece ? 'Cambiar foto' : 'Subir foto del despiece' %>
+            <input type="file" accept="image/*" class="input-foto-motor">
+          </label>
+          <div class="estado-subida muted small"></div>
+        </div>
+      </section>
+    <% } else { %>
+      <section class="card">
+        <h2>Elige un motor</h2>
+        <p class="muted">A la izquierda están los motores con piezas cargadas. También puedes buscar por código de cualquier proveedor, por medida (25x37x7) o por genérico (6805).</p>
+        <div class="rp-leyenda">
+          <% [R.VERIFICADO].concat(R.ESTADOS).forEach(e => { %>
+            <div><span class="pill <%= e.pill %>"><%= e.label %></span> <span class="muted small"><%= e.desc %></span></div>
+          <% }) %>
+        </div>
+      </section>
+    <% } %>
+
+    <% if (modelo || q) { %>
+      <% if (!piezas.length) { %>
+        <div class="vacio-sm card"><p class="muted"><%= q ? 'Ninguna pieza coincide. Prueba con la medida (25x37) o con el código del proveedor.' : 'Este motor todavía no tiene piezas.' %></p></div>
+      <% } else { %>
+        <section class="card tabla-wrap rp-tabla-wrap">
+          <table class="tabla rp-tabla <%= modelo ? 'rp-tabla-modelo' : 'rp-tabla-buscar' %>">
+            <thead>
+              <tr>
+                <% if (modelo) { %><th class="rp-col-pedir"><span class="sr">Pedir</span></th><th>Pos.</th><% } %>
+                <th>Pieza</th><th>Genérico</th><th>Medidas (mm)</th><th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              <% piezas.forEach(p => { const e = R.estadoDe(p); const c = codigoPrincipal(p.id); const todos = (codigos[p.id] || []).map(x => x.codigo + ' (' + x.fuente + ')').join(', '); %>
+                <tr>
+                  <% if (modelo) { %>
+                    <td class="rp-col-pedir">
+                      <input type="checkbox" class="rp-pedir" aria-label="Agregar <%= p.nombre %> al pedido"
+                        data-nombre="<%= p.nombre %>" data-generico="<%= p.generico || '' %>" data-medidas="<%= p.medidas || '' %>"
+                        data-codigos="<%= todos %>" data-cantidad="<%= p.cantidad %>" data-seguro="<%= R.seguro(p) ? '1' : '' %>"
+                        data-estado="<%= e.label %>" data-sku="<%= p.kuranko_sku || '' %>">
+                    </td>
+                    <td><span class="rp-pos"><%= p.posicion || '—' %></span></td>
+                  <% } %>
+                  <td>
+                    <a class="rp-nombre" href="/repuestos/<%= p.id %><%= modelo ? '?modelo=' + modelo.id : '' %>"><%= p.nombre %></a>
+                    <div class="muted small"><%= R.tipoLabel(p.tipo) %><% if (c) { %> · <span class="mono"><%= c.codigo %></span><% } %><% if (modelo && Number(p.cantidad) !== 1) { %> · van <%= h.cantidad(p.cantidad) %><% } %></div>
+                    <% if (q && p.donde) { %><div class="small rp-donde"><%= p.donde %></div><% } %>
+                    <% if (p.kuranko_sku) { %><div class="small"><span class="pill pill-kuranko">Kuranko</span> <span class="mono"><%= p.kuranko_sku %></span></div><% } %>
+                  </td>
+                  <td data-label="Genérico"><b><%= p.generico || '—' %></b><% if (p.exclusivo) { %><div><span class="tag rp-exclusivo">Exclusivo</span></div><% } %></td>
+                  <td class="mono" data-label="Medidas"><%= p.medidas || '—' %> <span class="rp-mm">mm</span></td>
+                  <td><span class="pill <%= e.pill %>"><%= e.label %></span></td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </section>
+
+        <% if (modelo) { %>
+          <section class="card rp-pedido" id="pedido">
+            <div class="card-h"><h2>Armar pedido</h2><span class="muted small rp-pedido-n">Marca las piezas en la tabla</span></div>
+            <div class="rp-pedido-aviso flash flash-aviso" hidden></div>
+            <textarea class="rp-pedido-texto" rows="9" readonly placeholder="Aquí aparece el texto para enviar al proveedor, con los códigos y medidas de cada pieza." data-motor="<%= modelo.marca %> <%= modelo.nombre %>"></textarea>
+            <div class="fila mt">
+              <button type="button" class="btn btn-accent rp-copiar" disabled>Copiar pedido</button>
+              <button type="button" class="btn btn-ghost rp-limpiar">Desmarcar todo</button>
+            </div>
+          </section>
+        <% } %>
+      <% } %>
+    <% } %>
+  </div>
+</div>
+<script src="/static/repuestos.js?v=<%= v %>"></script>
+<%- include('../partials/foot') %>

@@ -1,0 +1,57 @@
+<%- include('../partials/head', { titulo: 'Marcas y modelos de motor' }) %>
+<a class="link" href="/motores">← Motores</a>
+<div class="encabezado">
+  <div>
+    <h1>Marcas y modelos de motor</h1>
+    <p class="muted">Para cada modelo eliges su preventivo y su overhaul. Al registrar un motor, el sistema sugiere esos paquetes. Si el overhaul queda vacío, sale "A cotizar".</p>
+  </div>
+</div>
+
+<section class="card">
+  <form method="post" action="/config/motores/marcas" class="form fila-form">
+    <label>Nueva marca<input name="nombre" required placeholder="Ej: TQ, Fazua, Polini…"></label>
+    <button class="btn" type="submit">Agregar marca</button>
+  </form>
+</section>
+
+<% marcas.forEach(ma => { %>
+  <section class="card <%= ma.activo ? '' : 'inactivo' %>" id="marca-<%= ma.id %>">
+    <form method="post" action="/config/motores/marcas/<%= ma.id %>" class="form fila-marca">
+      <input name="nombre" value="<%= ma.nombre %>" aria-label="Nombre de la marca" class="input-titulo">
+      <label class="check"><input type="checkbox" name="activo" value="1" <%= ma.activo ? 'checked' : '' %>> Visible</label>
+      <button class="btn btn-sm" type="submit">Guardar</button>
+    </form>
+
+    <div class="modelos">
+      <div class="fila-modelo fila-modelo-cab muted small"><span>Modelo</span><span>Preventivo</span><span>Overhaul</span><span>Nota</span><span>Visible</span><span></span></div>
+      <% ma.modelos.forEach(mo => { %>
+        <form method="post" action="/config/motores/modelos/<%= mo.id %>" class="fila-modelo <%= mo.activo ? '' : 'inactivo' %>">
+                  <input name="nombre" value="<%= mo.nombre %>" aria-label="Modelo">
+                  <select name="preventivo_id" aria-label="Preventivo">
+                    <option value="">—</option>
+                    <% paquetes.forEach(p => { %><option value="<%= p.id %>" <%= p.id === mo.preventivo_id ? 'selected' : '' %>><%= p.nombre %> · <%= h.dinero(p.precio) %></option><% }) %>
+                  </select>
+                  <select name="overhaul_id" aria-label="Overhaul">
+                    <option value="">A cotizar</option>
+                    <% paquetes.forEach(p => { %><option value="<%= p.id %>" <%= p.id === mo.overhaul_id ? 'selected' : '' %>><%= p.nombre %> · <%= h.dinero(p.precio) %></option><% }) %>
+                  </select>
+                  <input name="nota" value="<%= mo.nota || '' %>" placeholder="Nota (opcional)" aria-label="Nota">
+                  <label class="check"><input type="checkbox" name="activo" value="1" <%= mo.activo ? 'checked' : '' %>></label>
+                  <span class="fila">
+                    <button class="btn btn-sm" type="submit">Guardar</button>
+                    <button class="btn-x" type="submit" name="accion" value="eliminar" formnovalidate title="Eliminar" aria-label="Eliminar modelo"
+                      data-confirmar-click="<%= uso[mo.id] ? 'Este modelo tiene motores registrados: se ocultará en lugar de eliminarse. ¿Continuar?' : '¿Eliminar el modelo ' + mo.nombre + '?' %>">×</button>
+                  </span>
+                </form>
+      <% }) %>
+    </div>
+    <form method="post" action="/config/motores/modelos" class="form fila-modelo fila-nuevo">
+      <input type="hidden" name="marca_id" value="<%= ma.id %>">
+      <input name="nombre" placeholder="Nuevo modelo de <%= ma.nombre %>" required>
+      <select name="preventivo_id"><option value="">Preventivo…</option><% paquetes.forEach(p => { %><option value="<%= p.id %>"><%= p.nombre %></option><% }) %></select>
+      <select name="overhaul_id"><option value="">Overhaul: a cotizar</option><% paquetes.forEach(p => { %><option value="<%= p.id %>"><%= p.nombre %></option><% }) %></select>
+      <button class="btn btn-sm" type="submit">Agregar</button>
+    </form>
+  </section>
+<% }) %>
+<%- include('../partials/foot') %>

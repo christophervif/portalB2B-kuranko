@@ -1,0 +1,11 @@
+<%# params: f (foto con ancho, alto, anotaciones), src %>
+<% const t = Math.max(f.ancho, f.alto) * 0.035; %>
+<div class="foto" style="aspect-ratio: <%= f.ancho %> / <%= f.alto %>">
+  <img src="<%= src %>" alt="<%= f.descripcion || 'Foto' %>" loading="lazy" width="<%= f.ancho %>" height="<%= f.alto %>">
+  <svg viewBox="0 0 <%= f.ancho %> <%= f.alto %>" preserveAspectRatio="none" aria-hidden="true">
+    <% (f.anotaciones || []).forEach((m, i) => { %>
+      <% const nx = Math.min(m.cx + m.rx, f.ancho - t * 0.6), ny = Math.max(m.cy - m.ry, t * 0.6); %><rect x="<%= m.cx - m.rx %>" y="<%= m.cy - m.ry %>" width="<%= m.rx * 2 %>" height="<%= m.ry * 2 %>" class="marca-elipse"/>
+      <text x="<%= nx %>" y="<%= ny %>" font-size="<%= t %>" class="marca-num"><%= i + 1 %></text>
+    <% }) %>
+  </svg>
+</div>

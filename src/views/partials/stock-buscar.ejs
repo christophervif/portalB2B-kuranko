@@ -1,0 +1,7 @@
+<%# params: accion (URL del POST), stockModo %>
+<div class="stock-buscar" data-accion="<%= accion %>">
+  <label>Buscar en el stock <% if (stockModo === 'demo') { %><span class="pill pill-ambar">modo demo</span><% } %>
+    <input type="search" class="buscar-stock" placeholder="Nombre o SKU del repuesto…" autocomplete="off">
+  </label>
+  <div class="resultados resultados-stock"></div>
+</div>

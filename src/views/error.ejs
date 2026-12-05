@@ -1,0 +1,7 @@
+<%- include('partials/head', { titulo }) %>
+<div class="vacio">
+  <h1><%= titulo %></h1>
+  <p class="muted"><%= mensaje %></p>
+  <% if (user) { %><a class="btn" href="/">Volver al inicio</a><% } %>
+</div>
+<%- include('partials/foot') %>

@@ -130,6 +130,19 @@ details.ayuda ul{margin:6px 0 0 18px;line-height:1.6}
       <button data-v="puntos" onclick="setVista('puntos')">Puntos de venta<span class="cnt" id="cnt-puntos"></span></button>
       <button data-v="propuestas" onclick="setVista('propuestas')">Propuestas<span class="cnt" id="cnt-prop"></span></button>
       <button data-v="catalogo" onclick="setVista('catalogo')">Catálogo<span class="cnt" id="cnt-cat"></span></button>
+      <button data-v="precios" onclick="setVista('precios')">Precio consignación<span class="cnt" id="cnt-pc"></span></button>
+    </div>
+
+    <!-- ══════════ PRECIO DE CONSIGNACIÓN ══════════ -->
+    <div id="v-precios" style="display:none">
+      <div class="desc" style="margin-top:10px">Lo que se cobra a la tienda por cada unidad que vende de su consignación: <b>PVP del día × (1 − % de la marca para esa tienda)</b> (los % del Catálogo, generales o propios de la tienda; si la marca no tiene %, <b><span id="pc-def">15</span> %</b>). <b>Nunca baja del costo</b>: el lote vivo más caro, con IGV ÷ 0.9 (igual que Promociones); si el PVP o el % lo dejan por debajo, se cobra ese mínimo y la tienda lo ve como "precio mínimo". Las promociones no se aplican a la consignación. Aquí solo aparecen los productos que hoy están en alguna consignación y necesitan revisión.</div>
+      <div class="fila">
+        <input id="pc-q" type="search" placeholder="Buscar tienda, SKU o producto…" oninput="pintarPrecios()" style="flex:1;min-width:200px">
+        <select id="pc-f" onchange="pintarPrecios()"><option value="">Todo</option><option value="bajo_costo">Bajo el costo (se cobra el mínimo)</option><option value="sin_costo">Sin costo para proteger</option><option value="sin_descuento">Marca sin % (usa el por defecto)</option></select>
+        <button class="btn btn-sm btn-sec" onclick="cargarPrecios()">Actualizar</button>
+      </div>
+      <div class="desc" id="conteo-pc" style="margin-top:8px"></div>
+      <div class="tabla-wrap"><table id="tbl-pc"></table></div>
     </div>
 
     <!-- ══════════ CATÁLOGO B2B ══════════ -->
@@ -363,6 +376,8 @@ function setVista(v) {
   $('v-puntos').style.display = v === 'puntos' ? '' : 'none';
   $('v-propuestas').style.display = v === 'propuestas' ? '' : 'none';
   $('v-catalogo').style.display = v === 'catalogo' ? '' : 'none';
+  $('v-precios').style.display = v === 'precios' ? '' : 'none';
+  if (v === 'precios' && !PCON) cargarPrecios();
   if (v === 'catalogo' && !CAT) cargarCatalogo();
   if (v === 'propuestas' && !PROPS) cargarPropuestas();
 }
@@ -891,6 +906,38 @@ async function verComo(id) {
 }
 
 // ══════════════════ Arranque ══════════════════
+// ══════════════════ Precio de consignación (revisión) ══════════════════
+let PCON = null;
+const soles = n => n == null ? '—' : 'S/ ' + Number(n).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const MOTIVO_PC = { bajo_costo: ['c-r', 'Bajo el costo', 'PVP × (1 − %) queda por debajo del costo: se cobra el mínimo. Sube el PVP, baja el % de la tienda o retira el producto.'],
+  sin_costo: ['c-w', 'Sin costo', 'No hay lote con costo en el sistema: no se puede proteger con el mínimo. Revisa el costo del lote.'],
+  sin_descuento: ['c-w', 'Marca sin %', 'La marca no tiene % en el Catálogo (ni general ni de la tienda): se cobra con el % por defecto.'] };
+async function cargarPrecios() {
+  $('conteo-pc').textContent = 'Calculando…';
+  try {
+    PCON = await api('/api/consignacion/precios');
+    $('pc-def').textContent = PCON.descuento_defecto;
+    $('cnt-pc').textContent = PCON.items.filter(x => x.motivo === 'bajo_costo').length || '';
+    pintarPrecios();
+  } catch (e) { $('conteo-pc').textContent = e.message; }
+}
+function pintarPrecios() {
+  if (!PCON) return;
+  const q = $('pc-q').value.trim().toLowerCase(), f = $('pc-f').value;
+  const l = PCON.items.filter(x => (!f || x.motivo === f) && (!q || (x.tienda + ' ' + x.consignacion + ' ' + x.sku + ' ' + x.producto).toLowerCase().includes(q)));
+  const n = k => PCON.items.filter(x => x.motivo === k).length;
+  $('conteo-pc').innerHTML = PCON.conectado
+    ? `${n('bajo_costo')} bajo el costo · ${n('sin_costo')} sin costo · ${n('sin_descuento')} con marca sin %`
+    : '<span class="chip c-r">Cálculo no disponible</span> No cargó Catálogo B2B o Promociones al arrancar el servidor.';
+  if (!l.length) { $('tbl-pc').innerHTML = '<tr><td class="vacio">Nada que revisar con este filtro.</td></tr>'; return; }
+  $('tbl-pc').innerHTML = `<thead><tr><th>Tienda / consignación</th><th>Producto</th><th class="num">Cant.</th><th class="num">PVP</th><th class="num">%</th><th class="num">PVP − %</th><th class="num">Mínimo (costo)</th><th class="num">Se cobra</th><th>Revisar</th></tr></thead><tbody>` +
+    l.map(x => { const m = MOTIVO_PC[x.motivo];
+      return `<tr><td>${esc(x.tienda)}<div class="sub">${esc(x.consignacion)}</div></td><td>${esc(x.producto)}<div class="sub mono">${esc(x.sku || '')}</div></td>
+        <td class="num">${x.cantidad}</td><td class="num">${soles(x.pvp)}</td><td class="num">${x.descuento} %</td><td class="num">${soles(x.precio_desc)}</td>
+        <td class="num">${soles(x.piso)}${x.costo_dudoso ? ' <span class="chip c-w" title="Hay un lote con costo simbólico sin corregir">dudoso</span>' : ''}</td>
+        <td class="num"><b>${soles(x.tu_precio)}</b></td><td><span class="chip ${m[0]}" title="${esc(m[2])}">${m[1]}</span></td></tr>`; }).join('') + '</tbody>';
+}
+
 // ══════════════════ Propuestas de reposición ══════════════════
 let PROPS = null;          // lista de /api/propuestas
 let PROP = null;           // propuesta abierta en el editor

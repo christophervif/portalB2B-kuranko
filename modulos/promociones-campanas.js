@@ -327,7 +327,7 @@ module.exports = function registrarCampanas({ app, authAdmin, mInv, prodPool, po
   }
 
   // Lotes vivos de cada SKU con el costo depurado (ver depurarLotes). listaPor: {vid: precio de lista}
-  async function lotesDe(ids, listaPor) {
+  async function lotesDe(ids, listaPor, conConsig) {
     const out = {}; if (!ids.length) return out;
     // Los lotes en CONSIGNACIÓN (tiendas de clientes) no cuentan si hay stock propio: al consignar se traslada el lote
     // más antiguo con su fecha y costo, y la campaña vende desde almacenes propios. Si contaran,
@@ -343,7 +343,8 @@ module.exports = function registrarCampanas({ app, authAdmin, mInv, prodPool, po
     const hist = {}, vivos = {}, vivosCons = {};
     filas.forEach(l => { (hist[l.vid] = hist[l.vid] || []).push(l);
       if (Number(l.qty) > 0) { const m = Number(l.consig) ? vivosCons : vivos; (m[l.vid] = m[l.vid] || []).push(l); } });
-    Object.keys(vivosCons).forEach(vid => { if (!(vivos[vid] && vivos[vid].length)) vivos[vid] = vivosCons[vid]; });
+    // conConsig (precio de consignación): cuentan todos los lotes vivos, también los que están en tiendas.
+    Object.keys(vivosCons).forEach(vid => { if (conConsig) vivos[vid] = (vivos[vid] || []).concat(vivosCons[vid]); else if (!(vivos[vid] && vivos[vid].length)) vivos[vid] = vivosCons[vid]; });
     ids.forEach(vid => {
       const d = depurarLotes(vivos[vid] || [], hist[vid] || [], Number((listaPor || {})[vid]) || 0);
       // lotes para precio: costo ÷ 0.9; crudos: costo real (capital)
@@ -1274,7 +1275,23 @@ Productos: ${JSON.stringify(lote)}`;
     } catch (e) { err(res, e); }
   });
 
-  return { prepararTablas, revisar, ofertasVigentes, limpiarCache: () => { cacheOfertas = null; } };
+  // Costo mínimo (sin pérdida) por SKU para la consignación: el lote vivo MÁS CARO, con el costo
+  // depurado (garantías/auspicios corregidos) y el mismo factor que las campañas (con IGV ÷ 0.9).
+  // Devuelve Map vid → { costo, dudoso }. Sin lotes con costo → no aparece (no se puede proteger).
+  async function costosPiso(vids) {
+    const ids = [...new Set((vids || []).map(Number).filter(Boolean))];
+    const out = new Map(); if (!ids.length) return out;
+    const [pv] = await prodPool.query('SELECT id, regular_price FROM product_variations WHERE id IN (?)', [ids]);
+    const listaPor = {}; pv.forEach(r => { listaPor[r.id] = Number(r.regular_price) || 0; });
+    const L = await lotesDe(ids, listaPor, true);
+    ids.forEach(vid => {
+      const d = L[vid]; const cs = d ? d.lotes.map(l => Number(l.costo)).filter(c => c > 0) : [];
+      if (cs.length) out.set(vid, { costo: r2(Math.max(...cs)), dudoso: !!d.dudoso });
+    });
+    return out;
+  }
+
+  return { prepararTablas, revisar, ofertasVigentes, costosPiso, limpiarCache: () => { cacheOfertas = null; } };
 };
 
 module.exports._test = { esLiquidacion, FACTOR_COSTO, arriba, costoBase, precioFijo, depurarLotes, precioPromo, tramoDe, leerReglas, REGLAS_DEF, fechaLima, NUNCA };

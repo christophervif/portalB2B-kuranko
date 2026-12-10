@@ -357,6 +357,9 @@ let modPromos = null;
   //    Marcas habilitadas a mano, % desde el PVP por marca y por categoría; pedidos por WhatsApp + correo.
   modCatalogoB2B = require('./modulos/catalogo-cliente')({ app, authAdmin, requiereModulo, prodPool, portalPool, promos: modPromos,
     authCliente: modPortal.authCliente, catalogo: modCotizador.catalogo, grupos: modGestion, portal: modPortal });
+  // Precio de consignación para la tienda: % del Catálogo B2B (o 15 %) con piso de costo de Promociones
+  if (modPortal.usarPrecios && modCatalogoB2B.descuentosConsignacion && modPromos && modPromos.costosPiso)
+    modPortal.usarPrecios({ descuentos: modCatalogoB2B.descuentosConsignacion, costos: modPromos.costosPiso });
 
   // Precio importado: calculadora de pedidos especiales a tiendas online (reemplaza la hoja de Google)
   require('./modulos/precio-importado')({ app, authAdmin, requiereModulo, prodPool, VV, catalogo: modCotizador.catalogo,
@@ -427,7 +430,12 @@ let modPromos = null;
 app.get('/health', (req, res) => res.json({ ok: true, servicio: 'portal-b2b' }));
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, async () => {
+// Express 4 no captura errores de rutas async: sin esto, una promesa rechazada en
+// cualquier módulo tumba el proceso y Railway responde "Application failed to respond"
+// a todos los clientes (en el portal se veía solo "Error"). Se registra y el servidor sigue.
+process.on('unhandledRejection', (e) => console.error('[unhandledRejection]', e && e.stack || e));
+
+const server = app.listen(PORT, async () => {
   console.log(`Portal B2B en puerto ${PORT}`);
   // Preparar tablas una vez al arrancar (evita que el primer login pague la espera)
   try {
@@ -448,3 +456,16 @@ app.listen(PORT, async () => {
   try { if (modPromos && modPromos.prepararTablas) await modPromos.prepararTablas(); }
   catch (e) { console.error('[promociones] no se pudieron preparar las tablas:', e.message); }
 });
+
+// Railway reutiliza conexiones hacia el servidor (keep-alive). Node las cierra a los 5 s
+// de inactividad; si el proxy manda una petición justo sobre una conexión que se está
+// cerrando, llega cortada ("Error: Parse Error" en los logs) y el cliente recibe un 502.
+// Los GET el proxy los reintenta, los POST no: por eso fallaba "Reportar venta".
+// Se mantiene la conexión abierta más tiempo que el proxy.
+server.keepAliveTimeout = 120000;
+server.headersTimeout = 121000;
+server.on('clientError', (err, socket) => {
+  console.error('[http] petición cortada:', err.code || err.message, 'bytes:', err.bytesParsed || 0);
+  if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+});
+

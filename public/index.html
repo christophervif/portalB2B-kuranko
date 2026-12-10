@@ -209,7 +209,7 @@ tbody tr.clickable:hover td{background:var(--hover)}
             <button class="btn btn-green btn-sm" onclick="abrirReporte()">Reportar venta</button>
           </div>
         </div>
-        <p class="muted" style="font-size:11px;margin-bottom:10px">Columna <b>Mov.</b>: cambios de los últimos 60 días — <span style="color:#4ade80">●</span> entrada · <span style="color:#60a5fa">●</span> devolución · <span style="color:#fbbf24">●</span> venta. Toca los puntos para ver las fechas. <b>Sin vender</b>: tiempo desde la última venta (o desde que llegó, si nunca se vendió). Toca cualquier encabezado para ordenar.</p>
+        <p class="muted" style="font-size:11px;margin-bottom:10px">Columna <b>Mov.</b>: cambios de los últimos 60 días — <span style="color:#4ade80">●</span> entrada · <span style="color:#60a5fa">●</span> devolución · <span style="color:#fbbf24">●</span> venta. Toca los puntos para ver las fechas. <b>Sin vender</b>: tiempo desde la última venta (o desde que llegó, si nunca se vendió). Toca cualquier encabezado para ordenar. <b>Tu precio</b>: lo que te cobra Kuranko por cada unidad que vendes (PVP menos tu descuento).</p>
         <div id="stock-tabla"><div class="loading">Cargando...</div></div>
       </div>
     </div>
@@ -342,7 +342,11 @@ async function apiCall(ep,method='GET',body){
   if(body){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body);}
   const r=await fetch(API+ep,opt);
   if(r.status===401){logout();throw new Error('Sesión expirada');}
-  const d=await r.json();if(!r.ok)throw new Error(d.error||'Error');return d;
+  // Si responde Railway (app caída/reiniciando) llega HTML o JSON sin "error": se muestra el código HTTP.
+  let d=null;try{d=await r.json();}catch(e){}
+  if(!r.ok){const er=new Error((d&&(d.error||d.message))||('Error del servidor (HTTP '+r.status+')'));er.status=r.status;er.servidor=!(d&&d.error);throw er;}
+  if(d===null)throw new Error('Respuesta inválida del servidor');
+  return d;
 }
 async function login(){
   const u=document.getElementById('usuario').value.trim(),p=document.getElementById('password').value;
@@ -511,7 +515,16 @@ async function cargarStock(){
 let stockOrden={k:'producto',dir:1};
 function ordenarStock(k){stockOrden=stockOrden.k===k?{k,dir:-stockOrden.dir}:{k,dir:(k==='mov'||k==='sinvender')?-1:1};pintarStock();}
 const valStock={producto:r=>String(r.variacion||r.producto||''),sku:r=>String(r.sku||''),mov:r=>r.dias_sin_vender==null?-1:r.dias_sin_vender,
-  sinvender:r=>r.dias_sin_vender==null?-1:r.dias_sin_vender,disponible:r=>+r.disponible||0,vendido:r=>+r.vendido_hist||0,precio:r=>+r.precio||0};
+  sinvender:r=>r.dias_sin_vender==null?-1:r.dias_sin_vender,disponible:r=>+r.disponible||0,vendido:r=>+r.vendido_hist||0,precio:r=>+r.precio||0,
+  tuprecio:r=>r.tu_precio==null?-1:+r.tu_precio};
+// Precio que Kuranko le cobra a la tienda por cada unidad vendida (calculado en el servidor)
+const igvCons=r=>r.igv==='inc'?' inc. IGV':r.igv==='mas'?' + IGV':'';
+const tuPrecioPlano=r=>r.tu_precio==null?'por confirmar':fmt(r.tu_precio)+igvCons(r)+(r.precio_minimo?' (precio mínimo)':'');
+function tuPrecioHtml(r){
+  if(r.tu_precio==null)return '<span class="muted" title="Kuranko te confirmará el precio">por confirmar</span>';
+  const tip=r.precio_minimo?'Precio mínimo de este producto: no puede ser menor aunque baje el PVP.':(r.descuento!=null?'PVP − '+r.descuento+' %':'');
+  return `<b title="${escP(tip)}">${fmt(r.tu_precio)}</b>${r.igv?`<span class="muted" style="font-size:10.5px">${igvCons(r)}</span>`:''}${r.precio_minimo?'<div class="muted" style="font-size:10.5px">precio mínimo</div>':''}`;
+}
 function antiguedadTxt(r){
   if(r.dias_sin_vender==null)return '<span class="muted">—</span>';
   const d=r.dias_sin_vender,t=d<60?d+' d':d<730?Math.round(d/30)+' m':(d/365).toFixed(1)+' a';
@@ -530,12 +543,12 @@ function pintarStock(){
     const varias=new Set(stockCache.map(r=>r.location_id)).size>1;
     const unica=varias?'':`<div class="muted" style="margin-bottom:10px;font-size:13px">${textoFactura(stockCache[0])}</div>`;
     const th=(k,t,cls,tit)=>`<th class="${cls||''}" style="cursor:pointer;user-select:none"${tit?` title="${tit}"`:''} onclick="ordenarStock('${k}')">${t}${stockOrden.k===k?(stockOrden.dir>0?' ↑':' ↓'):''}</th>`;
-    c.innerHTML=unica+`<table class="responsive"><thead><tr>${th('producto','Producto')}${th('sku','SKU')}${th('mov','Mov.','','Ordena por antigüedad (días sin vender)')}${th('sinvender','Sin vender','num','Días desde la última venta en tu tienda; si nunca se vendió, desde que llegó')}${th('disponible','Disponible','num')}${th('vendido','Vendido hist.','num')}${th('precio','Precio','num')}</tr></thead><tbody>`+
-      stockCache.map((r,i)=>(varias&&(i===0||stockCache[i-1].location_id!==r.location_id)?cabeceraConsig(r,7):'')+`<tr><td data-label="Producto">${r.variacion||r.producto}</td>
+    c.innerHTML=unica+`<table class="responsive"><thead><tr>${th('producto','Producto')}${th('sku','SKU')}${th('mov','Mov.','','Ordena por antigüedad (días sin vender)')}${th('sinvender','Sin vender','num','Días desde la última venta en tu tienda; si nunca se vendió, desde que llegó')}${th('disponible','Disponible','num')}${th('vendido','Vendido hist.','num')}${th('precio','PVP','num','Precio de venta al público sugerido')}${th('tuprecio','Tu precio','num','Lo que te cobra Kuranko por cada unidad que vendes')}</tr></thead><tbody>`+
+      stockCache.map((r,i)=>(varias&&(i===0||stockCache[i-1].location_id!==r.location_id)?cabeceraConsig(r,8):'')+`<tr><td data-label="Producto">${r.variacion||r.producto}</td>
         <td class="muted" data-label="SKU">${r.sku||'-'}</td>
         <td data-label="Movimientos">${indicadores(r,i)}</td>
         <td class="num" data-label="Sin vender">${antiguedadTxt(r)}</td>
-        <td class="num" data-label="Disponible">${r.disponible}</td><td class="num" data-label="Vendido hist.">${r.vendido_hist}</td><td class="num" data-label="Precio">${r.precio?fmt(r.precio):'-'}</td></tr>`).join('')+`</tbody></table>`;
+        <td class="num" data-label="Disponible">${r.disponible}</td><td class="num" data-label="Vendido hist.">${r.vendido_hist}</td><td class="num" data-label="PVP">${r.precio?fmt(r.precio):'-'}</td><td class="num" data-label="Tu precio">${tuPrecioHtml(r)}</td></tr>`).join('')+`</tbody></table>`;
   }catch(e){showToast(e.message,true);}
 }
 // ── Promociones (campañas de oferta vigentes; lista compartida con el link de vendedores: /ofertas-lista.js) ──
@@ -786,7 +799,7 @@ function abrirReporte(){
   const varias=new Set(stockCache.map(r=>r.location_id)).size>1;
   document.getElementById('reporte-items').innerHTML=stockCache.map((s,i)=>(varias&&(i===0||stockCache[i-1].location_id!==s.location_id)?`<div style="font-size:12.5px;margin:12px 0 6px"><b>${escP(s.consignacion||'Consignación')}</b><br><span class="muted">${textoFactura(s)}</span></div>`:'')+`
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px;margin-bottom:8px;background:var(--surface3);border:1px solid var(--border);border-radius:10px">
-      <div style="font-size:13px;flex:1;min-width:0">${s.variacion||s.producto}<br><span class="muted" style="font-size:11px">${s.sku||''} · disp: ${s.disponible}</span></div>
+      <div style="font-size:13px;flex:1;min-width:0">${s.variacion||s.producto}<br><span class="muted" style="font-size:11px">${s.sku||''} · disp: ${s.disponible} · tu precio: ${escP(tuPrecioPlano(s))}</span></div>
       <div class="stepper"><button onclick="paso(${i},-1)">−</button><span id="rep-${i}">0</span><button onclick="paso(${i},1)">+</button></div>
     </div>`).join('');
   window._reporte=stockCache.map(()=>0);
@@ -799,19 +812,34 @@ function paso(i,d){
 let enviandoReporte=false; // evita que un doble clic mande el reporte dos veces
 async function enviarReporte(){
   if(enviandoReporte)return;
-  const items=stockCache.map((s,i)=>({producto:s.variacion||s.producto,sku:s.sku,cantidad:window._reporte[i],location_id:s.location_id})).filter(x=>x.cantidad>0);
+  const items=stockCache.map((s,i)=>({producto:s.variacion||s.producto,sku:s.sku,pvid:s.pvid,cantidad:window._reporte[i],location_id:s.location_id,
+    precio_txt:tuPrecioPlano(s),subtotal:s.tu_precio==null?null:Math.round(s.tu_precio*window._reporte[i]*100)/100})).filter(x=>x.cantidad>0);
   if(!items.length){showToast('Marca al menos un producto',true);return;}
   enviandoReporte=true;
   try{
-    const r=await apiCall('/portal/reportar-venta','POST',{items});
-    const linea=i=>`▪ ${i.cantidad} und — ${i.producto} (SKU: ${i.sku||'s/c'})`;
+    let r;
+    // Un reintento automático si el servidor no respondió (502/sin conexión): la petición no llegó.
+    const intentar=()=>apiCall('/portal/reportar-venta','POST',{items});
+    try{
+      try{r=await intentar();}
+      catch(e){if(e.status&&e.status<500&&!e.servidor)throw e;await new Promise(ok=>setTimeout(ok,1500));r=await intentar();}
+    }
+    catch(e){
+      // Error de validación (4xx con mensaje): se muestra y no se envía nada.
+      if(e.status&&e.status<500&&!e.servidor)throw e;
+      // Servidor caído o sin conexión: el reporte igual sale por WhatsApp para no perder la venta.
+      console.error('[reporte] servidor',e);
+      r={correo_enviado:false,sin_servidor:true,facturacion:[]};
+    }
+    const linea=i=>`▪ ${i.cantidad} und — ${i.producto} (SKU: ${i.sku||'s/c'}) — ${i.precio_txt||'por confirmar'}${i.subtotal!=null&&i.cantidad>1?' c/u = '+fmt(i.subtotal):''}`;
+    const totalTxt=l=>l.length&&l.every(i=>i.subtotal!=null)?`%0A*Total a pagar: ${fmt(l.reduce((a,i)=>a+i.subtotal,0))}*`:'';
     const lineas=(r.facturacion&&r.facturacion.length
-      ? r.facturacion.map(g=>`*${g.texto}*%0A`+g.items.map(linea).join('%0A')).join('%0A%0A')
-      : items.map(linea).join('%0A')).replace(/&/g,'%26').replace(/#/g,'%23');
+      ? r.facturacion.map(g=>`*${g.texto}*%0A`+g.items.map(linea).join('%0A')+totalTxt(g.items)).join('%0A%0A')
+      : items.map(linea).join('%0A')+totalTxt(items)).replace(/&/g,'%26').replace(/#/g,'%23');
     const msg=`📦 *Portal Kuranko - Reporte de Venta Consignación*%0A%0A*Cliente:* ${window._nombreCliente}%0A*RUC/DNI:* ${window._ruc||''}%0A*Fecha:* ${ahoraStr()}%0A%0A*Productos vendidos:*%0A${lineas}`;
     window.open(`https://wa.me/${WA_SOPORTE}?text=${msg}`,'_blank');
     cerrarModal('modal-reporte');
-    showToast(r.correo_enviado?'Reporte enviado ✓':'Reporte enviado por WhatsApp ✓');
+    showToast(r.sin_servidor?'El servidor no respondió: envía el reporte por el WhatsApp que se abrió ✓':(r.correo_enviado?'Reporte enviado ✓':'Reporte enviado por WhatsApp ✓'),!!r.sin_servidor);
   }catch(e){showToast(e.message,true);}
   finally{enviandoReporte=false;}
 }
@@ -859,7 +887,7 @@ function exportarPDF(){
 function exportarConsignacion(tipo){
   if(!stockCache.length){showToast('Nada que exportar',true);return;}
   if(tipo==='excel'){
-    const datos=stockCache.map(r=>({Producto:r.variacion||r.producto,SKU:r.sku,'Días sin vender':r.dias_sin_vender,'Nunca vendido':r.nunca_vendido?'Sí':'','Última venta':r.ultima_venta_hist?fmtFecha(r.ultima_venta_hist):'','Primera entrada':r.primera_entrada?fmtFecha(r.primera_entrada):'',Disponible:r.disponible,'Vendido histórico':r.vendido_hist,'Precio regular':+r.precio||0}));
+    const datos=stockCache.map(r=>({Producto:r.variacion||r.producto,SKU:r.sku,'Días sin vender':r.dias_sin_vender,'Nunca vendido':r.nunca_vendido?'Sí':'','Última venta':r.ultima_venta_hist?fmtFecha(r.ultima_venta_hist):'','Primera entrada':r.primera_entrada?fmtFecha(r.primera_entrada):'',Disponible:r.disponible,'Vendido histórico':r.vendido_hist,'PVP':+r.precio||0,'Tu precio':r.tu_precio==null?'por confirmar':+r.tu_precio,'IGV':igvCons(r).trim(),'Precio mínimo':r.precio_minimo?'Sí':''}));
     const ws=XLSX.utils.json_to_sheet(datos);
     XLSX.utils.sheet_add_aoa(ws,[['Exportado: '+ahoraStr()]],{origin:-1});
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Consignación');
@@ -869,11 +897,13 @@ function exportarConsignacion(tipo){
     doc.setFontSize(14);doc.text('Inventario en Consignación - Kuranko',14,18);
     doc.setFontSize(10);doc.text('Cliente: '+(window._nombreCliente||''),14,26);doc.text('Exportado: '+ahoraStr(),14,32);
     let y=42;doc.setFontSize(9);
-    doc.text('Producto',14,y);doc.text('SKU',96,y);doc.text('Disp.',130,y);doc.text('Vend.',150,y);doc.text('Precio',172,y);
+    doc.text('Producto',14,y);doc.text('SKU',90,y);doc.text('Disp.',122,y);doc.text('Vend.',138,y);doc.text('PVP',156,y);doc.text('Tu precio',178,y);
     y+=2;doc.line(14,y,196,y);y+=6;
     stockCache.forEach(r=>{if(y>285){doc.addPage();y=20;}
-      doc.text(String(r.variacion||r.producto).slice(0,45),14,y);doc.text(String(r.sku||'-'),96,y);
-      doc.text(String(r.disponible),130,y);doc.text(String(r.vendido_hist),150,y);doc.text(fmt(r.precio),172,y);y+=6;});
+      doc.text(String(r.variacion||r.producto).slice(0,42),14,y);doc.text(String(r.sku||'-').slice(0,16),90,y);
+      doc.text(String(r.disponible),122,y);doc.text(String(r.vendido_hist),138,y);doc.text(fmt(r.precio),156,y);
+      doc.text(r.tu_precio==null?'por confirmar':fmt(r.tu_precio)+(r.precio_minimo?' *':''),178,y);y+=6;});
+    if(stockCache.some(r=>r.precio_minimo)){if(y>280){doc.addPage();y=20;}doc.setFontSize(8);doc.text('* Precio mínimo del producto.',14,y+4);}
     doc.save(`Consignacion_${window._nombreCliente||'Kuranko'}_${fechaArchivo()}.pdf`);
   }
 }

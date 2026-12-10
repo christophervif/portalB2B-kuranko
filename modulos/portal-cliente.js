@@ -272,6 +272,36 @@ module.exports = function registrarPortalCliente({
     return out;
   }
 
+  // ── Precio que se le cobra a la tienda por lo que vende de su consignación ──
+  //  tu_precio = máx( PVP del día × (1 − % de la marca para esa tienda), piso )
+  //  · % = el del Catálogo B2B (general o propio de la tienda, con ajustes por categoría/etiqueta);
+  //    si la marca no tiene % → 15 % (CONSIG_DESC_DEFECTO).
+  //  · piso = costo del lote vivo más caro (con IGV ÷ 0.9, igual que Promociones), redondeado al sol
+  //    hacia arriba: aunque baje el PVP o cambie el %, nunca se cobra por debajo del costo.
+  //  · Promociones no cuentan: la consignación se cobra a precio normal.
+  //  Los módulos de catálogo y promociones se cargan después: index.js los conecta con usarPrecios().
+  let preciosExt = null;
+  function usarPrecios(x) { preciosExt = x; }
+  async function preciosConsig(portalUserId, filas) {
+    const out = new Map();
+    if (!preciosExt || !filas.length) return out;
+    const vids = [...new Set(filas.map(f => Number(f.pvid)))];
+    const [desc, cost] = await Promise.all([
+      preciosExt.descuentos(portalUserId, vids).catch(e => { console.error('[portal] % consignación', e.message); return new Map(); }),
+      preciosExt.costos(vids).catch(e => { console.error('[portal] costos consignación', e.message); return new Map(); })]);
+    filas.forEach(f => {
+      const vid = Number(f.pvid), pvp = Number(f.precio) || 0;
+      const d = desc.get(vid); if (!d || !(pvp > 0)) return;
+      const c = cost.get(vid);
+      const conDesc = Math.round(pvp * (1 - d.descuento / 100) * 100) / 100;
+      const piso = c ? Math.ceil(c.costo - 1e-9) : null;
+      const minimo = piso != null && conDesc < piso;
+      out.set(vid, { tu_precio: minimo ? piso : conDesc, precio_desc: conDesc, piso, precio_minimo: minimo,
+        descuento: d.descuento, desc_origen: d.origen, igv: d.igv || '', costo_dudoso: !!(c && c.dudoso), sin_costo: !c });
+    });
+    return out;
+  }
+
   app.get('/portal/consignacion', authCliente, async (req, res) => {
     const locs = req.cliente.locs;
     if (!locs.length) return res.json([]);
@@ -331,8 +361,11 @@ module.exports = function registrarPortalCliente({
       entradas.forEach(m => { (movMap[k(m.pvid, m.loc)] = movMap[k(m.pvid, m.loc)] || {}).ult_entrada = m.ult_entrada; });
       salidas.forEach(m => { Object.assign(movMap[k(m.pvid, m.loc)] = movMap[k(m.pvid, m.loc)] || {}, { ult_salida_transf: m.ult_salida_transf, ult_venta: m.ult_venta }); });
       const info = await infoConsignaciones(locs);
+      let pr = new Map();
+      try { pr = await preciosConsig(req.cliente.portal_user_id, rows); } catch (e) { console.error('[portal] precio consignación', e.message); }
       res.json(rows.map(r => {
         const m = movMap[k(r.pvid, r.location_id)] || {};
+        const p = pr.get(Number(r.pvid)) || {};
         const h = hist[k(r.pvid, r.location_id)] || {};
         // Días sin vender: desde la última venta; si nunca se vendió ahí, desde que llegó por primera vez
         const sinVender = h.ultima_venta_hist ? dias(h.ultima_venta_hist) : dias(h.primera_entrada);
@@ -341,7 +374,10 @@ module.exports = function registrarPortalCliente({
           ultima_venta_hist: h.ultima_venta_hist || null, dias_sin_vender: sinVender, nunca_vendido: !h.ultima_venta_hist,
           ult_entrada: m.ult_entrada || null,
           ult_salida_transf: m.ult_salida_transf || null,
-          ult_venta: m.ult_venta || null
+          ult_venta: m.ult_venta || null,
+          // Para la tienda: su precio, si es el mínimo y el IGV (no se envía el costo)
+          tu_precio: p.tu_precio != null ? p.tu_precio : null, precio_minimo: !!p.precio_minimo,
+          descuento: p.descuento != null ? p.descuento : null, igv: p.igv || ''
         };
       }));
     } catch (e) { console.error('[portal] consignacion', e.message); res.status(500).json({ error: 'Error al consultar consignación' }); }
@@ -418,7 +454,8 @@ module.exports = function registrarPortalCliente({
 
 
   app.post('/portal/reportar-venta', authCliente, async (req, res) => {
-    const { items } = req.body; // [{producto, sku, cantidad, location_id}]
+   try {
+    const { items } = req.body || {}; // [{producto, sku, cantidad, location_id}]
     if (!Array.isArray(items) || items.length === 0)
       return res.status(400).json({ error: 'No hay items en el reporte' });
 
@@ -432,6 +469,20 @@ module.exports = function registrarPortalCliente({
     }
     let info = {};
     try { info = await infoConsignaciones(locs); } catch (e) { info = {}; }
+    // Precio a cobrar recalculado en el servidor (PVP del día, % de la marca, piso de costo)
+    try {
+      const vids = items.map(i => Number(i.pvid)).filter(Boolean);
+      if (vids.length) {
+        const [pv] = await prodPool.query('SELECT id AS pvid, regular_price AS precio FROM product_variations WHERE id IN (?)', [vids]);
+        const pr = await preciosConsig(req.cliente.portal_user_id, pv);
+        items.forEach(i => { const p = pr.get(Number(i.pvid)); const c = Math.max(0, Math.round(Number(i.cantidad) || 0));
+          if (p) Object.assign(i, { precio: p.tu_precio, precio_minimo: p.precio_minimo, igv: p.igv, subtotal: Math.round(p.tu_precio * c * 100) / 100 }); });
+      }
+    } catch (e) { console.error('[reporte] precios', e.message); }
+    const S = n => 'S/ ' + Number(n).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const IGV = i => i.igv === 'inc' ? ' inc. IGV' : i.igv === 'mas' ? ' + IGV' : '';
+    const precioTxt = i => i.precio != null ? `${S(i.precio)}${IGV(i)}${i.precio_minimo ? ' (precio mínimo)' : ''}` : 'por confirmar';
+    const totalDe = arr => arr.every(i => i.subtotal != null) ? Math.round(arr.reduce((a, i) => a + i.subtotal, 0) * 100) / 100 : null;
     const grupos_ = [];
     items.forEach(i => {
       let g = grupos_.find(x => x.location_id === i.location_id);
@@ -459,7 +510,7 @@ module.exports = function registrarPortalCliente({
 
     let n = 0;
     const filasHtml = grupos_.map(g => `
-      <tr><td colspan="4" style="padding:8px 12px;border:1px solid #e0e0e0;background:${g.ruc ? '#eef2ff' : '#fef3c7'};">
+      <tr><td colspan="6" style="padding:8px 12px;border:1px solid #e0e0e0;background:${g.ruc ? '#eef2ff' : '#fef3c7'};">
         ${g.consignacion ? `<span style="color:#555;">Consignación:</span> <b>${esc(g.consignacion)}</b><br>` : ''}
         <b style="color:${g.ruc ? '#000726' : '#b45309'};">${esc(facturaTxt(g))}</b></td></tr>` +
       g.items.map(i => `
@@ -468,7 +519,11 @@ module.exports = function registrarPortalCliente({
         <td style="padding:8px 12px;border:1px solid #e0e0e0;font-family:monospace;">${esc(i.sku) || '—'}</td>
         <td style="padding:8px 12px;border:1px solid #e0e0e0;">${esc(i.producto)}</td>
         <td style="padding:8px 12px;border:1px solid #e0e0e0;text-align:center;">${esc(i.cantidad)}</td>
-      </tr>`).join('')).join('');
+        <td style="padding:8px 12px;border:1px solid #e0e0e0;text-align:right;">${esc(precioTxt(i))}</td>
+        <td style="padding:8px 12px;border:1px solid #e0e0e0;text-align:right;">${i.subtotal != null ? esc(S(i.subtotal)) : '—'}</td>
+      </tr>`).join('') + (totalDe(g.items) != null ? `
+      <tr><td colspan="5" style="padding:8px 12px;border:1px solid #e0e0e0;text-align:right;"><b>Total a pagar${grupos_.length > 1 ? ' (esta consignación)' : ''}</b></td>
+        <td style="padding:8px 12px;border:1px solid #e0e0e0;text-align:right;"><b>${esc(S(totalDe(g.items)))}</b></td></tr>` : '')).join('');
 
     const avisoCorreo = emailEmpresa
       ? ''
@@ -492,6 +547,8 @@ module.exports = function registrarPortalCliente({
             <th style="padding:8px 12px;border:1px solid #000726;text-align:left;">SKU</th>
             <th style="padding:8px 12px;border:1px solid #000726;text-align:left;">Producto</th>
             <th style="padding:8px 12px;border:1px solid #000726;text-align:center;">Cantidad</th>
+            <th style="padding:8px 12px;border:1px solid #000726;text-align:right;">Precio tienda</th>
+            <th style="padding:8px 12px;border:1px solid #000726;text-align:right;">Subtotal</th>
           </tr>
         </thead>
         <tbody>${filasHtml}</tbody>
@@ -502,7 +559,8 @@ module.exports = function registrarPortalCliente({
     n = 0;
     const lineasTexto = grupos_.map(g =>
       `${g.consignacion ? 'Consignación: ' + g.consignacion + '\n' : ''}${facturaTxt(g)}\n` +
-      g.items.map(i => `${++n}. [${i.sku || '—'}] ${i.producto} — Cantidad: ${i.cantidad}`).join('\n')).join('\n\n');
+      g.items.map(i => `${++n}. [${i.sku || '—'}] ${i.producto} — Cantidad: ${i.cantidad} — Precio: ${precioTxt(i)}${i.subtotal != null ? ' — Subtotal: ' + S(i.subtotal) : ''}`).join('\n') +
+      (totalDe(g.items) != null ? `\nTotal a pagar: ${S(totalDe(g.items))}` : '')).join('\n\n');
     const texto =
       `Reporte de venta de consignación\n\n` +
       `Cliente: ${req.cliente.nombre}\nUsuario del portal: ${req.cliente.ruc || '-'}\n` +
@@ -530,15 +588,22 @@ module.exports = function registrarPortalCliente({
             'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000) // si Resend se cuelga, no deja colgado el reporte
         });
-        if (!r.ok) console.error('Resend fall\u00f3:', r.status, await r.text());
+        if (!r.ok) console.error('Resend fall\u00f3:', r.status, await r.text().catch(() => ''));
         correoOk = r.ok;
-      } catch (e) { correoOk = false; }
+      } catch (e) { console.error('[reporte] correo', e.message); correoOk = false; }
     }
     res.json({ ok: true, correo_enviado: correoOk, copia_cliente: !!emailEmpresa, falta_correo: !emailEmpresa,
       facturacion: grupos_.map(g => ({ consignacion: g.consignacion, ruc: g.ruc, nombre: g.nombre, estado: g.estado, texto: facturaTxt(g),
-        items: g.items.map(i => ({ producto: i.producto, sku: i.sku, cantidad: i.cantidad })) })) });
+        total: totalDe(g.items),
+        items: g.items.map(i => ({ producto: i.producto, sku: i.sku, cantidad: i.cantidad, precio: i.precio != null ? i.precio : null,
+          precio_txt: precioTxt(i), subtotal: i.subtotal != null ? i.subtotal : null })) })) });
+   } catch (e) {
+    console.error('[reporte] error', e);
+    if (!res.headersSent) res.status(500).json({ error: 'No se pudo registrar el reporte: ' + e.message });
+   }
   });
 
 
@@ -578,5 +643,43 @@ module.exports = function registrarPortalCliente({
 
 
   // authCliente y helpers se exponen para otros módulos del portal (propuestas de consignación)
-  return { prepararTablas, authCliente, correoEmpresa, destinatariosReporte, infoConsignaciones, _test: { destinatariosReporte } };
+  // ── Admin: consignación en riesgo ──
+  //  Productos hoy en consignación cuyo PVP × (1 − %) quedó por debajo del costo (se cobra el piso),
+  //  sin costo para proteger, o con la marca sin % (se usa el 15 % por defecto).
+  app.get('/api/consignacion/precios', authAdmin, requiereModulo('clientes_gestion'), async (req, res) => {
+    try {
+      const [rows] = await prodPool.query(`SELECT ls.location_id, l.name AS consignacion, ls.product_variation_id AS pvid, ls.quantity AS cantidad,
+          pv.sku, COALESCE(NULLIF(pv.name,''), p.name) AS producto, pv.regular_price AS precio
+        FROM location_stocks ls JOIN locations l ON l.id = ls.location_id
+        JOIN product_variations pv ON pv.id = ls.product_variation_id JOIN products p ON p.id = pv.product_id
+        WHERE l.type = 'consignment' AND ls.quantity > 0 AND pv.deleted_at IS NULL AND p.deleted_at IS NULL`);
+      const [us] = await portalPool.query(`SELECT id, nombre_cliente, location_id FROM portal_users WHERE activo=1`);
+      let extra = [];
+      try { [extra] = await portalPool.query(`SELECT c.portal_user_id, c.location_id FROM portal_user_consignaciones c JOIN portal_users u ON u.id=c.portal_user_id WHERE u.activo=1`); } catch (e) { extra = []; }
+      const locUser = new Map();
+      us.forEach(u => { if (u.location_id) locUser.set(Number(u.location_id), u); });
+      const porId = new Map(us.map(u => [u.id, u]));
+      extra.forEach(c => { if (!locUser.has(Number(c.location_id)) && porId.get(c.portal_user_id)) locUser.set(Number(c.location_id), porId.get(c.portal_user_id)); });
+      const grupos = new Map();
+      rows.forEach(r => { const u = locUser.get(Number(r.location_id)); const k = u ? u.id : 0; (grupos.get(k) || grupos.set(k, []).get(k)).push(r); });
+      const out = [];
+      for (const [uid, filas] of grupos) {
+        const pr = await preciosConsig(uid, filas);
+        const u = porId.get(uid);
+        filas.forEach(r => {
+          const p = pr.get(Number(r.pvid)); if (!p) return;
+          const motivo = p.precio_minimo ? 'bajo_costo' : p.sin_costo ? 'sin_costo' : p.desc_origen === 'defecto' ? 'sin_descuento' : '';
+          if (!motivo) return;
+          out.push({ tienda: u ? u.nombre_cliente : '(sin acceso al portal)', portal_user_id: uid || null, consignacion: r.consignacion,
+            sku: r.sku, producto: r.producto, cantidad: Number(r.cantidad), pvp: Number(r.precio), descuento: p.descuento,
+            precio_desc: p.precio_desc, piso: p.piso, tu_precio: p.tu_precio, motivo, costo_dudoso: p.costo_dudoso });
+        });
+      }
+      const orden = { bajo_costo: 0, sin_costo: 1, sin_descuento: 2 };
+      out.sort((a, b) => orden[a.motivo] - orden[b.motivo] || String(a.tienda).localeCompare(String(b.tienda)));
+      res.json({ conectado: !!preciosExt, descuento_defecto: Number(process.env.CONSIG_DESC_DEFECTO || 15), items: out });
+    } catch (e) { console.error('[consignacion] precios', e); res.status(500).json({ error: 'No se pudo calcular: ' + e.message }); }
+  });
+
+  return { prepararTablas, authCliente, correoEmpresa, destinatariosReporte, infoConsignaciones, usarPrecios, preciosConsig, _test: { destinatariosReporte } };
 };

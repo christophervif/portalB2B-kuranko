@@ -84,6 +84,18 @@ function descuentoDe(prod, marcas, ajustes, ajustesTag) {
   return { descuento: Number(m.descuento) || 0, origen: 'marca' };
 }
 const precioCliente = (pvp, d) => r2(Number(pvp) * (1 - (Number(d) || 0) / 100));
+// Consignación: si la marca no tiene % (ni general habilitado ni propio de la tienda), se cobra PVP − 15 %.
+const DESC_CONSIG_DEF = Number(process.env.CONSIG_DESC_DEFECTO || 15);
+// % de consignación de un producto. reglas = reglas de la tienda (generales con los % de la tienda encima);
+// propias = marcas con % propio de la tienda. Ignora si la marca está activada en el catálogo de la tienda:
+// solo importa que tenga % definido. Devuelve { descuento, origen }.
+function descuentoConsig(prod, reglas, propias) {
+  const m = prod && reglas.marcas.get(prod.marca);
+  const tiene = m && (m.habilitada || (propias && propias.get(prod.marca) != null));
+  if (!tiene) return { descuento: DESC_CONSIG_DEF, origen: 'defecto' };
+  const marcas = new Map(reglas.marcas); marcas.set(prod.marca, { ...m, habilitada: true });
+  return descuentoDe(prod, marcas, reglas.ajustes, reglas.ajustesTag);
+}
 // Pack o marketplace: PCK o MKP en el SKU o en el nombre (variación o producto)
 const esPackMkp = (...t) => t.some(x => /MKP|PCK/i.test(String(x || '')));
 // ¿Va al catálogo según las excepciones? (sin mirar precio, stock ni marca)
@@ -728,7 +740,22 @@ module.exports = function registrarCatalogoCliente({ app, authAdmin, requiereMod
     } catch (e) { console.error('[catalogo-b2b] pedido', e); res.status(500).json({ error: 'No se pudo enviar el pedido' }); }
   });
 
-  return { prepararTablas };
+  // % de consignación para los productos de una tienda: Map vid → { descuento, origen, marca, igv }
+  async function descuentosConsignacion(portalUserId, vids) {
+    const [{ lista }, reglasGen, deTienda, ajTienda] = await Promise.all([productos(), leerReglas(),
+      marcasDeTienda(portalUserId), ajustesDeTienda(portalUserId)]);
+    const reglas = reglasDeTienda(reglasGen, deTienda, ajTienda);
+    const porVid = new Map(lista.map(p => [p.vid, p]));
+    const out = new Map();
+    (vids || []).map(Number).forEach(vid => {
+      const p = porVid.get(vid);
+      const d = descuentoConsig(p, reglas, deTienda);
+      out.set(vid, { ...d, marca: p ? p.marca : '', igv: p ? ((reglasGen.marcas.get(p.marca) || {}).igv || '') : '' });
+    });
+    return out;
+  }
+
+  return { prepararTablas, descuentosConsignacion };
 };
 
-module.exports._test = { descuentoDe, precioCliente, normMarca, esPackMkp, entraPorProducto };
+module.exports._test = { descuentoDe, descuentoConsig, precioCliente, normMarca, esPackMkp, entraPorProducto, DESC_CONSIG_DEF };

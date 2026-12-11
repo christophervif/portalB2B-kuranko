@@ -71,6 +71,21 @@ td.n,th.n{text-align:right}
 .env{border:1px solid var(--border);border-radius:10px;margin-bottom:10px;overflow:hidden}
 .env-h{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;background:var(--card2);cursor:pointer}
 .env-h b{font-size:14px}
+.env-h .copiar{padding:2px 6px;font-size:12px;line-height:1}
+.secc{margin-bottom:14px}
+/* Cabecera de cada envío en columnas fijas (mismo orden siempre) */
+.env-grid{display:grid !important;grid-template-columns:minmax(210px,1.4fr) 165px 120px minmax(130px,1fr) minmax(110px,.9fr) minmax(140px,1.1fr) 100px;gap:10px;align-items:center}
+.env-cols{padding:0 12px 4px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+.env-h.env-grid > div{min-width:0;overflow-wrap:anywhere;font-size:12.5px}
+.badge.b-emb{background:rgba(14,165,233,.15);color:var(--acc)}
+.badge.b-hub{background:rgba(245,158,11,.18);color:var(--warn)}
+@media (max-width:900px){
+  .env-cols{display:none !important}
+  .env-grid{grid-template-columns:1fr 1fr}
+  .env-h.env-grid > .c-trk{grid-column:1/-1}
+  .env-h.env-grid > div:not(.c-trk)::before{content:attr(data-l);display:block;font-size:10.5px;color:var(--muted);text-transform:uppercase}
+}
+.secc-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 8px;font-size:14px}
 .env-body{padding:10px 12px;display:none}
 .env.open .env-body{display:block}
 .grp{border:1px solid var(--border);border-radius:10px;margin-bottom:12px;overflow:hidden}
@@ -385,21 +400,33 @@ function pintarEnvios(){
   });
   const host=$('envList');
   if(!list.length){host.innerHTML='<div class="muted sm">No hay envíos'+(filtro?' en este filtro':'')+'.</div>';return;}
-  host.innerHTML=list.map(e=>{
+  const card=(e)=>{
     const nbo=(e.items||[]).filter(i=>i.es_backorder).length;
-    const head=`<div class="env-h" onclick="this.parentNode.classList.toggle('open')">
-      <b>📦 ${esc(e.tracking||'(sin tracking)')}</b>
-      ${badgeEstado(e.estado)}
-      ${(e.fase&&e.fase!=='transito'&&e.fase!=='recibido')?`<span class="chip">${FASE_LBL[e.fase]||''}</span>`:''}
-      ${e.api_ubicacion&&e.fase==='transito'?`<span class="chip loc" title="Último lugar informado por el courier">📍 ${esc(e.api_ubicacion.ciudad||e.api_ubicacion.pais||'')}${e.api_ubicacion.ciudad&&e.api_ubicacion.pais?(', '+esc(e.api_ubicacion.pais)):''}</span>`:''}
-      ${e.eta&&e.fase!=='recibido'?`<span class="chip">🇵🇪 ~${esc(String(e.eta).slice(0,10))}</span>`:''}
-      ${!e.eta&&e.eta_estimada?`<span class="chip${e.eta_estimada.fuente==='historial'?' aprox':''}" title="${esc(e.eta_estimada.detalle||'')}">🇵🇪 ~${esc(fFecha(e.eta_estimada.fecha))} ${e.eta_estimada.fuente==='courier'?'(courier)':'(aprox.)'}</span>`:''}
-      ${e.archivado?'<span class="chip">🗄️ archivado</span>':''}
-      ${(e.cadena&&e.cadena.length>1)?`<span class="chip" title="El envío pasó de un courier a otro">${e.cadena.map(esc).join(' → ')}</span>`:(e.courier?`<span class="chip">${esc(e.courier)}</span>`:'')}
-      <span class="muted sm">${ES_MAESTRO&&e.proveedor?esc(e.proveedor):''}${e.n_factura?((ES_MAESTRO&&e.proveedor?' · ':'')+'Fact. '+esc(e.n_factura)):''}</span>
-      <span class="muted sm">· ${(e.items||[]).length} ítems</span>
-      ${nbo?`<span class="badge b-bo">${nbo} backorder</span>`:''}
-      ${e.fecha_estimada?`<span class="muted sm">· llega ${esc(String(e.fecha_estimada).slice(0,10))}</span>`:''}
+    // Cabecera en COLUMNAS FIJAS (mismo orden en todos los envíos; "—" si no hay dato):
+    // Tracking · Etapa · Llega a Perú · Dónde está · Courier · Proveedor / Factura · Ítems
+    const HUBT={miami:'Miami',madrid:'Madrid',espana:'Madrid'};
+    const esRec=e.estado==='recibido'||e.fase==='recibido';
+    const etapa=esRec?'<span class="badge b-rec">✓ Recibido en Perú</span>'
+      :e.fase==='embarcado'?'<span class="badge b-emb">🛫 Embarcado a Perú</span>'
+      :e.fase==='en_hub'?`<span class="badge b-hub">📦 En almacén ${esc(HUBT[e.hub]||'')}</span>`
+      :e.hub?`<span class="badge b-tra">🚚 Camino a ${esc(HUBT[e.hub]||'almacén')}</span>`
+      :'<span class="badge b-tra">🚚 Directo a Perú</span>';
+    const llega=esRec?'<span class="muted">—</span>'
+      :e.eta?`<b>${esc(fFecha(e.eta))}</b>`
+      :e.eta_estimada?`<span title="${esc(e.eta_estimada.detalle||'')}"><b>${esc(fFecha(e.eta_estimada.fecha))}</b> <span class="muted sm">${e.eta_estimada.fuente==='courier'?'courier':'aprox.'}</span></span>`
+      :(e.fecha_estimada?`<b>${esc(fFecha(e.fecha_estimada))}</b> <span class="muted sm">factura</span>`:'<span class="muted">—</span>');
+    const ub=e.api_ubicacion;
+    const donde=(!esRec&&ub)?`📍 ${esc(ub.ciudad||ub.pais||'')}${ub.ciudad&&ub.pais?(', <span class="muted">'+esc(ub.pais)+'</span>'):''}`:'<span class="muted">—</span>';
+    const cour=(e.cadena&&e.cadena.length>1)?e.cadena.map(esc).join(' → '):esc(e.courier||'—');
+    const prov=[ES_MAESTRO&&e.proveedor?esc(e.proveedor):'',e.n_factura?('Fact. '+esc(e.n_factura)):''].filter(Boolean).join('<br><span class="muted sm">')+((ES_MAESTRO&&e.proveedor&&e.n_factura)?'</span>':'');
+    const head=`<div class="env-h env-grid" onclick="this.parentNode.classList.toggle('open')">
+      <div class="c-trk" data-l="Tracking"><b>📦 ${esc(e.tracking||'(sin tracking)')}</b>${e.tracking?` <button class="ghost sm copiar" title="Copiar N° de tracking" onclick="event.stopPropagation();copiarTracking('${esc(e.tracking)}',this)">📋</button>`:''}${e.archivado?' <span class="chip">🗄️</span>':''}</div>
+      <div data-l="Etapa">${etapa}</div>
+      <div data-l="Llega a Perú">${llega}</div>
+      <div data-l="Dónde está">${donde}</div>
+      <div data-l="Courier">${cour}</div>
+      <div data-l="Proveedor / Factura" class="sm">${prov||'<span class="muted">—</span>'}</div>
+      <div data-l="Ítems">${(e.items||[]).length} ítem${(e.items||[]).length===1?'':'s'}${nbo?`<br><span class="badge b-bo" title="Ítems de este envío que cubren pedidos de clientes (backorders)">${nbo} para clientes</span>`:''}</div>
     </div>`;
     const rows=(e.items||[]).map(i=>{
       const cb=CONF_BADGE[i.confianza]||CONF_BADGE.no;
@@ -436,7 +463,31 @@ function pintarEnvios(){
       ${clientesEnvio(e)}
       ${acciones}
     </div></div>`;
-  }).join('');
+  };
+  // Secciones por tramo: rumbo a Perú, camino a cada almacén, en almacén, recibidos.
+  const HUBN={miami:'Miami',madrid:'Madrid',espana:'Madrid'};
+  const grupoDe=(e)=>{
+    if(e.estado==='recibido'||e.fase==='recibido')return 'rec';
+    if(e.fase==='embarcado'||(!e.hub&&e.fase!=='en_hub'))return 'peru';
+    const h=HUBN[e.hub]||'otro';
+    return (e.fase==='en_hub'?'alm-':'cam-')+h;
+  };
+  const SECC=[['peru','🇵🇪 Rumbo a Perú','Embarcados desde el almacén o enviados directo a Perú'],
+    ['cam-Miami','🇺🇸 Camino al almacén de Miami',''],['cam-Madrid','🇪🇸 Camino al almacén de Madrid',''],['cam-otro','🚚 Camino a otro almacén',''],
+    ['alm-Miami','📦 En almacén Miami — esperando embarque',''],['alm-Madrid','📦 En almacén Madrid — esperando embarque',''],['alm-otro','📦 En otro almacén',''],
+    ['rec','✓ Recibidos en Perú','']];
+  const grupos={};list.forEach(e=>{const g=grupoDe(e);(grupos[g]=grupos[g]||[]).push(e);});
+  host.innerHTML=SECC.filter(([k])=>grupos[k]&&grupos[k].length).map(([k,t,sub])=>
+    `<div class="secc"><div class="secc-h"><b>${t}</b> <span class="chip">${grupos[k].length}</span>${sub?` <span class="muted sm">${sub}</span>`:''}</div>
+      <div class="env-cols env-grid"><div>Tracking</div><div>Etapa</div><div>Llega a Perú</div><div>Dónde está</div><div>Courier</div><div>Proveedor / Factura</div><div>Ítems</div></div>
+      ${grupos[k].map(card).join('')}</div>`).join('');
+}
+// Copiar el N° de tracking (sin abrir el envío).
+async function copiarTracking(tn,btn){
+  try{await navigator.clipboard.writeText(tn);}
+  catch(_){const t=document.createElement('textarea');t.value=tn;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{document.execCommand('copy');}catch(e){}t.remove();}
+  if(btn){const o=btn.textContent;btn.textContent='✓';setTimeout(()=>{btn.textContent=o;},1200);}
+  toast('Copiado: '+tn);
 }
 // Clientes incluidos en el envío (desde el reparto) → botón de compartir seguimiento.
 function clientesEnvio(e){

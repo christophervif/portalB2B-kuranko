@@ -1389,7 +1389,10 @@ module.exports = function registrarSeguimiento({
         const entrega = d.entrega || null;
         const apiPaises = ((d.origPais || '') + '>' + (d.destPais || '')).replace(/^>$/, '');
         await portalPool.query(`UPDATE seg_envios SET api_paises=?, api_eta=? WHERE id=?`, [apiPaises, d.etaCourier || null, r.id]);
-        if (d.delivered && hub) {                                   // llegó al hub → marcar en almacén + ETA
+        // USPS hacia Miami: su "entregado" suele ser "entregado a un agente" (lo tiene el cartero),
+        // no la llegada real al almacén → NO se marca solo; se confirma a mano en el portal.
+        const esUSPS = courierDe(r) === 'USPS' || (asJson(r.trackings_extra, []) || []).some(x => cES.normalizarCourier(x && x.courier) === 'USPS');
+        if (d.delivered && hub && !(hub === 'miami' && esUSPS)) {   // llegó al hub → marcar en almacén + ETA
           const fhub = d.entrega || hoyISO();                       // usar la fecha real de entrega del courier si existe
           const eta = etaPeruDesdeHub(hub, fhub);
           await portalPool.query(

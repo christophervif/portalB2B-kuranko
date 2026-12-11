@@ -493,6 +493,7 @@ function courierDeTracking(tn) {
   if (/^1Z[0-9A-Z]{16}$/.test(t)) return 'UPS';
   if (/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(t)) return 'Serpost';
   if (/^(JJD|JVGL|JD)\d{8,}/.test(t) || /^\d{10}$/.test(t)) return 'DHL';
+  if (/^(9[1-5]\d{18,24}|420\d{5,9}9[1-5]\d{18,24})$/.test(t)) return 'USPS';   // 9400…, 9334…, 9205…
   if (/^(\d{12}|\d{15}|\d{20}|\d{22}|96\d{20})$/.test(t)) return 'FedEx';
   return '';
 }

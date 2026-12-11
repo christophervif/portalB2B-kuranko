@@ -239,7 +239,7 @@ module.exports = function registrarSeguimiento({
     const out = [];
     const push = (c) => { c = cES.normalizarCourier(c); if (c && out[out.length - 1] !== c && !out.includes(c)) out.push(c); };
     (evs || []).slice().reverse().forEach(ev => push(ev && ev.courier));     // si la API dice qué courier hizo cada evento, manda eso
-    if (!out.length) push(courierDe(r));
+    push(courierDe(r));                                  // el courier elegido (p. ej. Serpost, tramo en Perú) si no salió en los eventos
     (asJson(r.trackings_extra, []) || []).forEach(x => push(x && x.courier));
     return out;
   }

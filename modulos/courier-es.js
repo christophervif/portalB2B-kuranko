@@ -466,17 +466,19 @@ function textoResumen(mile, resumen, cache) {
 // se escribe a mano o el código que manda la API (Ship24 courierCode / 17track).
 const COURIERS = [
   { nombre: 'FedEx', rx: /fed ?ex/i }, { nombre: 'UPS', rx: /\bups\b|^ups/i }, { nombre: 'DHL', rx: /dhl/i },
-  { nombre: 'Serpost', rx: /serpost|peru[- ]?post|correo.*peru/i }, { nombre: 'Poste Italiane', rx: /poste[- ]?italiane|italy[- ]?post|^poste$/i },
-  { nombre: 'Correos', rx: /^correos|correos[- ]?(espa|es\b)|spain[- ]?post/i }, { nombre: 'La Poste / Colissimo', rx: /colissimo|la[- ]?poste|france[- ]?post|chronopost/i },
-  { nombre: 'USPS', rx: /usps|united states postal/i }, { nombre: 'Deutsche Post', rx: /deutsche[- ]?post/i }, { nombre: 'Royal Mail', rx: /royal[- ]?mail/i },
-  { nombre: 'PostNL', rx: /postnl/i }, { nombre: 'GLS', rx: /\bgls\b/i }, { nombre: 'BRT', rx: /\bbrt\b|bartolini/i }, { nombre: 'SDA', rx: /\bsda\b/i },
+  { nombre: 'Serpost', rx: /serpost|peru[- ]?post|correo.*peru|^pe-post$/i }, { nombre: 'Poste Italiane', rx: /poste[- ]?italiane|italy[- ]?post|^poste$|^it-post$/i },
+  { nombre: 'Correos', rx: /^correos|correos[- ]?(espa|es\b)|spain[- ]?post|^es-post$/i }, { nombre: 'La Poste / Colissimo', rx: /colissimo|la[- ]?poste|france[- ]?post|chronopost|^fr-post$/i },
+  { nombre: 'USPS', rx: /usps|united states postal|^us-post$/i }, { nombre: 'Deutsche Post', rx: /deutsche[- ]?post|^de-post$/i }, { nombre: 'Royal Mail', rx: /royal[- ]?mail|^gb-post$|^uk-post$/i },
+  { nombre: 'PostNL', rx: /postnl|^nl-post$/i }, { nombre: 'GLS', rx: /\bgls\b/i }, { nombre: 'BRT', rx: /\bbrt\b|bartolini/i }, { nombre: 'SDA', rx: /\bsda\b/i },
   { nombre: 'TNT', rx: /\btnt\b/i }, { nombre: 'DPD', rx: /\bdpd\b/i }, { nombre: 'Aramex', rx: /aramex/i }, { nombre: 'Olva', rx: /olva/i },
-  { nombre: 'China Post', rx: /china[- ]?post|china[- ]?ems/i },
+  { nombre: 'China Post', rx: /china[- ]?post|china[- ]?ems|^cn-post$/i },
 ];
 /** Nombre único de un courier ("FEDEX", "Fedex Intl", "fedex" → "FedEx"). Si no se reconoce, se deja como vino. */
+// Códigos genéricos de la red postal (no son un courier concreto): no se muestran en la cadena.
+const COURIER_GENERICO = /^(ems|upu|post|postal|unknown|other|otro)$/i;
 function normalizarCourier(t) {
   const x = norm(t);
-  if (!x) return '';
+  if (!x || COURIER_GENERICO.test(x)) return '';
   const c = COURIERS.find(c => c.rx.test(x));
   return c ? c.nombre : x.slice(0, 60);
 }

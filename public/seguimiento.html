@@ -74,9 +74,12 @@ td.n,th.n{text-align:right}
 .env-h .copiar{padding:2px 6px;font-size:12px;line-height:1}
 .secc{margin-bottom:14px}
 /* Cabecera de cada envío en columnas fijas (mismo orden siempre) */
-.env-grid{display:grid !important;grid-template-columns:minmax(210px,1.4fr) 165px 120px minmax(130px,1fr) minmax(110px,.9fr) minmax(140px,1.1fr) 100px;gap:10px;align-items:center}
+.env-grid{display:grid !important;grid-template-columns:minmax(245px,1.5fr) minmax(118px,.9fr) 96px minmax(100px,1fr) minmax(80px,.8fr) minmax(115px,1fr) 84px;gap:8px;align-items:center}
 .env-cols{padding:0 12px 4px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
 .env-h.env-grid > div{min-width:0;overflow-wrap:anywhere;font-size:12.5px}
+.env-h.env-grid > .c-trk{display:flex;align-items:center;gap:4px;overflow-wrap:normal}
+.env-h.env-grid > .c-trk b{font-size:13px;white-space:nowrap}
+.env-h.env-grid .badge{white-space:normal}
 .badge.b-emb{background:rgba(14,165,233,.15);color:var(--acc)}
 .badge.b-hub{background:rgba(245,158,11,.18);color:var(--warn)}
 @media (max-width:900px){
@@ -464,19 +467,19 @@ function pintarEnvios(){
       ${acciones}
     </div></div>`;
   };
-  // Secciones por tramo: rumbo a Perú, camino a cada almacén, en almacén, recibidos.
+  // Secciones por ALMACÉN de destino: Miami, Madrid y Lima (Lima = embarcados, directos y recibidos).
+  // Dentro de cada una, ordenados por etapa (lo que está más lejos primero) y luego por fecha de llegada.
   const HUBN={miami:'Miami',madrid:'Madrid',espana:'Madrid'};
   const grupoDe=(e)=>{
-    if(e.estado==='recibido'||e.fase==='recibido')return 'rec';
-    if(e.fase==='embarcado'||(!e.hub&&e.fase!=='en_hub'))return 'peru';
-    const h=HUBN[e.hub]||'otro';
-    return (e.fase==='en_hub'?'alm-':'cam-')+h;
+    if(e.estado==='recibido'||e.fase==='recibido'||e.fase==='embarcado'||!e.hub)return 'lima';
+    return HUBN[e.hub]?('hub-'+HUBN[e.hub]):'hub-otro';
   };
-  const SECC=[['peru','🇵🇪 Rumbo a Perú','Embarcados desde el almacén o enviados directo a Perú'],
-    ['cam-Miami','🇺🇸 Camino al almacén de Miami',''],['cam-Madrid','🇪🇸 Camino al almacén de Madrid',''],['cam-otro','🚚 Camino a otro almacén',''],
-    ['alm-Miami','📦 En almacén Miami — esperando embarque',''],['alm-Madrid','📦 En almacén Madrid — esperando embarque',''],['alm-otro','📦 En otro almacén',''],
-    ['rec','✓ Recibidos en Perú','']];
+  const ORDEN_ETAPA=(e)=>(e.estado==='recibido'||e.fase==='recibido')?5:e.fase==='embarcado'?3:e.fase==='en_hub'?2:(!e.hub?4:1);
+  const fechaLl=(e)=>String(e.eta||(e.eta_estimada&&e.eta_estimada.fecha)||e.fecha_estimada||'9999');
+  const SECC=[['hub-Miami','🏬 Almacén Miami','en camino al almacén y esperando embarque'],['hub-Madrid','🏬 Almacén Madrid','en camino al almacén y esperando embarque'],
+    ['hub-otro','🏬 Otro almacén',''],['lima','🏬 Almacén Lima','rumbo a Perú (embarcados o directos) y recibidos']];
   const grupos={};list.forEach(e=>{const g=grupoDe(e);(grupos[g]=grupos[g]||[]).push(e);});
+  Object.values(grupos).forEach(a=>a.sort((x,y)=>ORDEN_ETAPA(x)-ORDEN_ETAPA(y)||fechaLl(x).localeCompare(fechaLl(y))));
   host.innerHTML=SECC.filter(([k])=>grupos[k]&&grupos[k].length).map(([k,t,sub])=>
     `<div class="secc"><div class="secc-h"><b>${t}</b> <span class="chip">${grupos[k].length}</span>${sub?` <span class="muted sm">${sub}</span>`:''}</div>
       <div class="env-cols env-grid"><div>Tracking</div><div>Etapa</div><div>Llega a Perú</div><div>Dónde está</div><div>Courier</div><div>Proveedor / Factura</div><div>Ítems</div></div>

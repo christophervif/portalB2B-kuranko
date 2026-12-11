@@ -28,6 +28,14 @@
   th,td{padding:6px 8px;border-bottom:1px solid #eef2f7;text-align:left;vertical-align:top}
   th{background:#1e3a5f;color:#fff;font-weight:600;font-size:11px;white-space:nowrap;position:sticky;top:0}
   td.n,th.n{text-align:right;white-space:nowrap}
+  .tbl-saved{font-size:12px}
+  .tbl-saved th{white-space:normal;line-height:1.15;vertical-align:bottom;padding:6px 6px}
+  .tbl-saved td{padding:5px 6px}
+  .tbl-saved td.acc{white-space:normal;min-width:190px}
+  .tbl-saved td.acc .btn-sm{margin:1px 0}
+  .tbl-saved .trk{font-family:ui-monospace,Menlo,monospace;font-weight:700;font-size:11.5px;word-break:break-all}
+  .trk-bar{display:flex;gap:8px;align-items:center;margin:8px 0}
+  .trk-bar input{max-width:300px}
   td input,td select{padding:5px;font-size:12px;min-width:64px}
   .sku{font-family:ui-monospace,Menlo,monospace;font-weight:700}
   .nm{color:#64748b;font-size:11px}
@@ -119,12 +127,12 @@
   <p>Factura → SKU → Calculadora → Ingreso de Stock. Corre 100% en el navegador con tu catálogo del sistema de ventas. No toca ningún sistema.</p>
 </div>
 <div class="tabs">
+  <div class="tabbtn" data-t="guard" onclick="tab('guard')">💾 Guardadas</div>
   <div class="tabbtn on" data-t="factura" onclick="tab('factura')">1 · Factura → SKU</div>
   <div class="tabbtn hide" data-t="recep" onclick="tab('recep')">📥 Recepción</div>
   <div class="tabbtn" data-t="dua" onclick="tab('dua')">2 · DUA</div>
   <div class="tabbtn" data-t="calc" onclick="tab('calc')">3 · Calculadora</div>
   <div class="tabbtn" data-t="part" onclick="tab('part')">⚙ Partidas</div>
-  <div class="tabbtn" data-t="guard" onclick="tab('guard')">💾 Guardadas</div>
 </div>
 <div class="wrap">
 
@@ -351,6 +359,7 @@
   <div class="card">
     <h2>Importaciones guardadas</h2>
     <div class="note">Cada importación que guardas (Cotización o Compra) queda aquí con todos sus datos. Puedes <b>cargarla</b> de vuelta para editarla, o <b>exportarla a Excel o PDF</b>. Se guardan en tu navegador; usa «Exportar todas» como respaldo.</div>
+    <div class="trk-bar"><input id="trkBuscar" type="search" placeholder="🔎 Buscar por N° de tracking…" oninput="filtrarTracking()"><span id="trkInfo" class="hint"></span></div>
     <div id="savedList"></div>
     <div class="actions">
       <button class="btn-sm" onclick="exportAllSaved()">⬇ Exportar todas (JSON)</button>
@@ -1539,7 +1548,7 @@ function renderSavedList(){
   // Los guardados internos de recepción (imprec_*) no se listan aquí; se usan desde la pestaña Recepción.
   const visibles=saved.filter(r=>!String(r.id).startsWith('imprec_'));
   if(!visibles.length){box.innerHTML='<div class="hint">Aún no hay importaciones guardadas.</div>';return;}
-  box.innerHTML='<div class="tw"><table><thead><tr><th>#</th><th>Tipo</th><th>Nombre</th><th>Proveedor</th><th>N° imp.</th><th class="n" title="Costo total puesto en almacén: FOB + flete + gastos + impuestos no deducibles (costo de inventario, en soles)">Costo total (S/)</th><th class="n" title="Flete en soles">Flete (S/)</th><th class="n" title="Costo logístico total puerta a puerta (CIF + origen + locales) en soles">Costo import. logíst. p/p (S/)</th><th class="n" title="Costo de flete en soles por kilo (flete total en soles ÷ peso total en kg)">Flete/kg (S/)</th><th>Guardada</th><th title="¿El ingreso ya se subió al sistema de Renzo? (busca la Ref. importación)">ERP</th><th>Acciones</th></tr></thead><tbody>'+
+  box.innerHTML='<div class="tw"><table class="tbl-saved"><thead><tr><th>#</th><th>Tipo</th><th>Nombre</th><th>Provee-<br>dor</th><th>N°<br>imp.</th><th title="Tracking registrado en Seguimiento (courier y N° de guía)">Tracking</th><th class="n" title="Costo total puesto en almacén: FOB + flete + gastos + impuestos no deducibles (costo de inventario, en soles)">Costo<br>total S/</th><th class="n" title="Flete en soles">Flete<br>S/</th><th class="n" title="Costo logístico total puerta a puerta (CIF + origen + locales) en soles">C. logíst.<br>p/p S/</th><th class="n" title="Costo de flete en soles por kilo (flete total en soles ÷ peso total en kg)">Flete/kg<br>S/</th><th>Guar-<br>dada</th><th title="¿El ingreso ya se subió al sistema de Renzo? (busca la Ref. importación)">ERP</th><th>Acciones</th></tr></thead><tbody>'+
     visibles.map(r=>{let R={items:[],totals:{}};try{R=computeImport(r.state);}catch(e){}const tt=R.totals||{};
       const costoTotal=sum((R.items||[]).map(it=>(+it.unitSin||0)*(+it.cantidad||0)));
       // Peso total para el flete/kg: el de los ítems; si están en 0 (courier / RegSerie
@@ -1547,11 +1556,40 @@ function renderSavedList(){
       let kg=sum(((r.state&&r.state.items)||[]).map(it=>+it.peso||0));
       if(!kg){const dua=r.state&&r.state.dua;if(dua){kg=(+_dnum(dua.header&&dua.header['Peso Bruto KG']))||sum((dua.series||[]).map(s=>+_dnum(s['PESO BRUTO KG'])))||sum((dua.series||[]).map(s=>+(s.peso)||0));}}
       const fleteKg=(kg>0)?((+tt.costoFleteSoles||0)/kg):null;
-      return `<tr><td>${r.n}</td><td>${esc(r.tipo)}${r.tipo==='Compra'?' <span class="badge b-exact">real</span>':' <span class="badge b-rev">teórico</span>'}</td><td>${esc(r.nombre)}</td><td>${esc((r.meta.proveedorNombre||r.meta.proveedor||'').split('(')[0])}</td><td>${esc(r.meta.numImp||'')}</td><td class="n">${n2(costoTotal)}</td><td class="n">${n2(tt.costoFleteSoles)}</td><td class="n">${n2(tt.costoLogisticoTotal)}</td><td class="n" title="${kg>0?('flete '+n2(tt.costoFleteSoles)+' S/ ÷ '+n2(kg)+' kg (bruto)'):'sin peso registrado'}">${fleteKg==null?'—':n2(fleteKg)}</td><td class="nm">${esc(r.savedAt)}</td>
+      return `<tr data-id="${esc(r.id)}"><td>${r.n}</td><td>${esc(r.tipo)}${r.tipo==='Compra'?' <span class="badge b-exact">real</span>':' <span class="badge b-rev">teórico</span>'}</td><td>${esc(r.nombre)}</td><td>${esc((r.meta.proveedorNombre||r.meta.proveedor||'').split('(')[0])}</td><td>${esc(r.meta.numImp||'')}</td><td class="trk-cell" data-id="${esc(r.id)}"><span class="hint">…</span></td><td class="n">${n2(costoTotal)}</td><td class="n">${n2(tt.costoFleteSoles)}</td><td class="n">${n2(tt.costoLogisticoTotal)}</td><td class="n" title="${kg>0?('flete '+n2(tt.costoFleteSoles)+' S/ ÷ '+n2(kg)+' kg (bruto)'):'sin peso registrado'}">${fleteKg==null?'—':n2(fleteKg)}</td><td class="nm">${esc(r.savedAt)}</td>
       <td class="nm"><span class="erp-chk" data-id="${esc(r.id)}" data-refs="${esc(_refCands(r).join('|'))}"><span class="hint">…</span></span></td>
-      <td style="white-space:nowrap"><button class="btn-sm" onclick="cargarImportacion('${r.id}')">Cargar</button> <button class="btn-sm" onclick="exportImportExcel('${r.id}')">Excel</button> <button class="btn-sm" onclick="exportIngresoSaved('${r.id}')">Ingreso</button> <button class="btn-sm" style="background:#2563eb;color:#fff" title="Copia los datos del ingreso para llenar la Entrada de Stock en la ERP con el marcador «Llenar en ERP»" onclick="copiarParaErp('${r.id}')">📋 Para ERP</button> ${(r.state&&r.state.dua&&((r.state.dua.series&&r.state.dua.series.length)||r.state.dua.header))?`<button class="btn-sm" onclick="exportDuaSaved('${r.id}')">DUA</button> `:''}<button class="btn-sm" onclick="exportImportPDF('${r.id}')">PDF</button> <span class="btn-del" onclick="eliminarImportacion('${r.id}')">✕</span></td></tr>`;}).join('')+'</tbody></table></div>'
+      <td class="acc"><button class="btn-sm" onclick="cargarImportacion('${r.id}')">Cargar</button> <button class="btn-sm" onclick="exportImportExcel('${r.id}')">Excel</button> <button class="btn-sm" onclick="exportIngresoSaved('${r.id}')">Ingreso</button> <button class="btn-sm" style="background:#2563eb;color:#fff" title="Copia los datos del ingreso para llenar la Entrada de Stock en la ERP con el marcador «Llenar en ERP»" onclick="copiarParaErp('${r.id}')">📋 Para ERP</button> ${(r.state&&r.state.dua&&((r.state.dua.series&&r.state.dua.series.length)||r.state.dua.header))?`<button class="btn-sm" onclick="exportDuaSaved('${r.id}')">DUA</button> `:''}<button class="btn-sm" onclick="exportImportPDF('${r.id}')">PDF</button> <span class="btn-del" onclick="eliminarImportacion('${r.id}')">✕</span></td></tr>`;}).join('')+'</tbody></table></div>'
       +'<div class="actions" style="margin-top:8px"><button class="btn-sm" onclick="exportResumenGeneral()">⬇ Exportar tabla general (resumen + detalle)</button></div>';
   marcarSubidasERP();
+  pintarTracking();
+}
+// ── Tracking de cada guardada (desde Seguimiento) + buscador ──
+// Se busca el envío por N° de importación/código (importacion_id) o por N° de factura.
+let _trkEnv=null,_trkAt=0;
+const _nF=x=>String(x==null?'':x).replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+function _envioDe(r){
+  if(!Array.isArray(_trkEnv)||!r)return null;
+  const m=r.meta||{},ids=[..._refCands(r),m.codigo,m.numImp,r.id].map(_nF).filter(Boolean),inv=_nF(m.invoice);
+  return _trkEnv.find(e=>e.importacion_id&&ids.includes(_nF(e.importacion_id)))||(inv?_trkEnv.find(e=>_nF(e.n_factura)===inv):null)||null;
+}
+async function pintarTracking(){
+  if(!_trkEnv||Date.now()-_trkAt>2*60*1000){
+    try{_trkEnv=await recApi('/api/seguimiento/envios?incluir_archivados=1');_trkAt=Date.now();}
+    catch(e){document.querySelectorAll('#savedList .trk-cell').forEach(td=>td.innerHTML='<span class="hint" title="'+esc(e.message)+'">⚠</span>');return;}
+  }
+  document.querySelectorAll('#savedList .trk-cell').forEach(td=>{
+    const r=saved.find(x=>x.id===td.dataset.id),e=_envioDe(r),tr=td.closest('tr');
+    if(!e){td.innerHTML='<span class="hint">—</span>';if(tr)tr.dataset.trk='';return;}
+    if(tr)tr.dataset.trk=_nF(e.tracking);
+    td.innerHTML=e.tracking?`<div class="trk" title="${esc((e.courier||'')+' · '+(e.estado||''))}">${esc(e.tracking)}</div><div class="nm">${esc(e.courier||'')}${e.estado?' · '+esc(e.estado):''}</div>`
+      :'<span class="nm"><i>sin tracking</i></span>';
+  });
+  filtrarTracking();
+}
+function filtrarTracking(){
+  const q=_nF(($('trkBuscar')||{}).value),rows=[...document.querySelectorAll('#savedList tbody tr')];
+  let n=0;rows.forEach(tr=>{const ok=!q||String(tr.dataset.trk||'').includes(q);tr.style.display=ok?'':'none';if(ok)n++;});
+  const i=$('trkInfo');if(i)i.textContent=q?(n+' de '+rows.length+(n?'':' — ningún tracking coincide')):'';
 }
 // Marca en Guardadas cuáles importaciones ya tienen su ingreso subido al ERP de
 // Renzo (busca la Ref. importación = código en el ingreso). Best-effort.

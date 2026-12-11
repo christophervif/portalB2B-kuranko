@@ -412,6 +412,7 @@ function pintarEnvios(){
     const etapa=esRec?'<span class="badge b-rec">✓ Recibido en Perú</span>'
       :e.fase==='embarcado'?'<span class="badge b-emb">🛫 Embarcado a Perú</span>'
       :e.fase==='en_hub'?`<span class="badge b-hub">📦 En almacén ${esc(HUBT[e.hub]||'')}</span>`
+      :uspsPorConfirmar(e)?'<span class="badge b-hub" title="USPS dice entregado, pero suele ser entregado al cartero/agente. Confirma tú la llegada al almacén.">📬 USPS dice entregado — confirmar</span>'
       :e.hub?`<span class="badge b-tra">🚚 Camino a ${esc(HUBT[e.hub]||'almacén')}</span>`
       :'<span class="badge b-tra">🚚 Directo a Perú</span>';
     const llega=esRec?'<span class="muted">—</span>'
@@ -504,6 +505,11 @@ function clientesEnvio(e){
     cl.map(c=>`<button class="ghost sm" style="margin:2px" onclick="compartirCliente('${jsq(c)}')">${esc(c)}</button>`).join('')+`</div>`;
 }
 const FASE_LBL={transito:'En camino al almacén',en_hub:'En almacén',embarcado:'Embarcado a Perú',recibido:'Recibido en Perú'};
+// USPS hacia Miami que el courier da por "entregado": NO se marca solo (suele ser entregado al agente/cartero).
+function uspsPorConfirmar(e){
+  const usps=e.courier==='USPS'||(Array.isArray(e.cadena)&&e.cadena.includes('USPS'));
+  return usps&&e.hub==='miami'&&(e.fase||'transito')==='transito'&&e.estado!=='recibido'&&String(e.api_estado||'').toLowerCase()==='delivered';
+}
 function panelLogistica(e){
   // Lo ve y edita el maestro Y el supervisor/almacenero (marca en almacén / embarcado).
   const hub=e.hub||'';
@@ -523,6 +529,7 @@ function panelLogistica(e){
   const fhub=((fase==='en_hub'||fase==='embarcado')&&hub)?`<div class="f" style="margin-top:6px;max-width:220px"><label>Llegó al almacén el</label><input type="date" value="${e.fecha_hub?esc(String(e.fecha_hub).slice(0,10)):''}" onchange="setFechaHub('${e.id}',this.value)"></div>`:'';
   return `<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:8px">
     <div class="muted sm" style="margin-bottom:5px">Logística (lo que ve el cliente). Si no eliges almacén, se asume <b>directo a Perú</b>.</div>
+    ${uspsPorConfirmar(e)?`<div class="hint" style="margin-bottom:8px;border-color:var(--warn)">📬 <b>USPS dice “entregado”</b>, pero en los envíos a Miami suele significar <i>entregado a un agente / lo tiene el cartero</i>. Por eso no se marcó solo: cuando el almacén lo tenga, márcalo con <b>En almacén</b> aquí abajo.</div>`:''}
     <div class="row" style="align-items:flex-end">
       <div class="f"><label>Almacén intermedio</label><select onchange="setHub('${e.id}',this.value)">${hubOpt('','— directo a Perú —')}${hubOpt('miami','Miami (EE.UU.)')}${hubOpt('madrid','Madrid (España)')}</select></div>
       <div class="f"><label>Estado del envío</label><div class="row">${fases.map(f=>fb(f[0],f[1])).join('')}</div></div>

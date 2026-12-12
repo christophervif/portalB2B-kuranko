@@ -392,6 +392,21 @@ module.exports = function registrarRecepciones({
   });
 
   // ── Archivar / desarchivar (se oculta de la lista cuando ya se costeó) ─────
+  // ── Actualizar el CÓDIGO de importación de una recepción ─────────────────
+  //    Al enviarse al almacén puede llevar el código provisional del inicio
+  //    (p. ej. IMP-76-…); al guardar la importación se reemplaza por el final.
+  app.put('/api/recepcion/:id/codigo', authAdmin, mRec, async (req, res) => {
+    try {
+      const codigo = s(req.body && req.body.codigo).slice(0, 120);
+      if (!codigo) return res.status(400).json({ error: 'Falta el código' });
+      await portalPool.query(`UPDATE imp_recepciones SET codigo = ? WHERE id = ?`, [codigo, req.params.id]);
+      res.json({ ok: true, codigo });
+    } catch (e) {
+      console.error('[recepciones] codigo', e.message);
+      res.status(500).json({ error: 'No se pudo actualizar el código' });
+    }
+  });
+
   app.put('/api/recepcion/:id/archivar', authAdmin, mRec, async (req, res) => {
     try {
       const val = req.query.deshacer ? 0 : 1;

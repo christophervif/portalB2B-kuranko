@@ -1282,8 +1282,24 @@ function _recFecha(dt){ if(!dt)return ''; const d=new Date(dt); if(isNaN(d))retu
 function recepCorregirFactura(){
   const r=recepImp; if(!r)return;
   const ip=saved.find(x=>x.id==='imprec_'+r.id)||saved.find(x=>x.meta&&x.meta.recepId===r.id&&Array.isArray(x.fac)&&x.fac.length);
-  if(!ip||!Array.isArray(ip.fac)||!ip.fac.length){alert('No encuentro la tabla Factura → SKU de esta recepción. Carga la factura (o la guardada) y corrígela en Factura → SKU; luego «📥 Enviar a almacén».');return;}
-  cargarImportacion(ip.id); tab('factura');
+  if(ip&&Array.isArray(ip.fac)&&ip.fac.length){ cargarImportacion(ip.id); tab('factura'); }
+  else{
+    // Ya costeada: el costeo intermedio se borró. Se carga la GUARDADA (por recepción o N° de
+    // factura) y la tabla Factura → SKU se arma con las líneas de la recepción (+ precio EXW de la guardada).
+    const nF=x=>String(x==null?'':x).replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+    const g=saved.find(x=>x.meta&&x.meta.recepId===r.id&&!String(x.id).startsWith('imprec_'))
+      ||saved.find(x=>x.meta&&nF(r.n_factura)&&nF(x.meta.invoice)===nF(r.n_factura)&&!String(x.id).startsWith('imprec_'));
+    if(!g){alert('No encuentro la importación guardada de la factura «'+(r.n_factura||'')+'». Cárgala y corrige en Factura → SKU; luego «📥 Enviar a almacén».');return;}
+    cargarImportacion(g.id);
+    const its=(g.state&&g.state.items)||[];
+    facMatches=(r.items||[]).filter(it=>!it.es_extra).map(it=>{
+      const gi=its.find(x=>nF(x.parte)===nF(it.codigo))||{};
+      return {item:it.codigo||'',desc:it.desc||'',desc_es:it.desc||'',marca:'',qty:+it.cantidad||0,exw:+gi.precioEXW||0,total:'',
+        sku:it.sku_confirmado||it.sku_sugerido||'',tipo:'exact',cand:[]};
+    });
+    try{ renderFactura(); }catch(e){}
+    tab('factura');
+  }
   setTimeout(()=>alert('Corrige la factura de «'+(r.n_factura||'')+'» (cantidad, precio…).\n\nLuego pulsa «📥 Enviar a almacén»: como ya está confirmada, te preguntará si quieres CORREGIRLA. Se conserva lo del almacén y no se toca Seguimiento.'),60);
 }
 async function recepReabrir(){
@@ -1554,6 +1570,9 @@ async function guardarImportacion(){
 function archivarRecepcionDeImportacion(){
   const rid=RECEP_INGRESO&&RECEP_INGRESO.recepId;
   if(!rid)return;
+  // 0) La recepción toma el código FINAL de la importación (reemplaza el provisional).
+  const codFinal=($('imp_codigo')&&$('imp_codigo').value)||codigoImportacion();
+  if(codFinal)recApi('/api/recepcion/'+encodeURIComponent(rid)+'/codigo','PUT',{codigo:codFinal}).catch(()=>{});
   // 1) Archivar la recepción (queda como registro de almacén, oculta de la lista).
   recApi('/api/recepcion/'+encodeURIComponent(rid)+'/archivar','PUT')
     .then(()=>{ if(typeof cargarRecepLista==='function')cargarRecepLista(); })
@@ -1592,6 +1611,19 @@ function renderSavedList(){
 // 1) Debe estar ANULADO el ingreso en la ERP (se comprueba). 2) Se reabre su recepción
 // para que el almacén corrija el SKU y reconfirme. 3) Luego: Recepción → costear →
 // Guardar (reemplaza esta guardada) → 📋 Para ERP.
+// Recepción de una guardada para corregir: también las ARCHIVADAS (ya costeadas), por
+// recepId, código de importación o N° de factura (prefiere el mismo proveedor).
+async function _recepParaCorregir(rec){
+  const m=(rec&&rec.meta)||{},nF=x=>String(x==null?'':x).replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+  let todas=[];try{todas=await recApi('/api/recepciones?incluir_archivadas=1')||[];}catch(e){return null;}
+  const provs=[m.proveedorNombre,m.proveedor].map(x=>nF(String(x||'').split('(')[0])).filter(Boolean);
+  const cods=[m.recepId,m.codigo,..._refCands(rec)].map(nF).filter(Boolean),inv=nF(m.invoice);
+  const porFac=todas.filter(r=>inv&&nF(r.n_factura)===inv);
+  // La factura manda: el código de la recepción puede ser el provisional del inicio (p. ej. IMP-76-…).
+  return todas.find(r=>m.recepId&&r.id===m.recepId)
+    ||porFac.find(r=>provs.includes(nF(r.proveedor)))||porFac[0]
+    ||todas.find(r=>cods.includes(nF(r.id))||cods.includes(nF(r.codigo))||cods.includes(nF(r.importacion_id)))||null;
+}
 async function corregirImportacion(id){
   const rec=saved.find(x=>x.id===id);if(!rec)return;
   const cands=_refCands(rec);
@@ -1608,7 +1640,7 @@ async function corregirImportacion(id){
     if(!confirm('El portal todavía ve el ingreso en la ERP: entrada #'+hit.entry_id+(hit.estado?' (estado en la ERP: «'+hit.estado+'»)':'')+' (Ref. importación '+cands.join(' / ')+').\n\n¿Ya lo ANULASTE en la ERP (p. ej. sale «Corregida» con total 0)?\n\nAceptar = sí, ya está anulado: continuar con la corrección.\nCancelar = no, primero lo anulo.')){_erpPintaTodo();return;}
   }
   rec.corrigiendo=new Date().toISOString().slice(0,16).replace('T',' ');
-  const recep=await recepcionDeGuardada(rec);
+  const recep=await _recepParaCorregir(rec);
   if(!recep){
     if(!confirm('El ingreso ya no está en la ERP ✓\n\nEsta importación no tiene recepción de almacén. Para corregir: «Cargar» → corrige el SKU en Factura → SKU → Calculadora → Guardar (elige reemplazar) → 📋 Para ERP.\n\n¿La cargo ahora?'))return;
     delete rec.erpVerif;persistOne(rec);cargarImportacion(id);return;
@@ -1633,6 +1665,10 @@ async function pintarFechaRecepcion(){
     const rc=_recepTodas.find(x=>m.recepId&&x.id===m.recepId)||
       _recepTodas.find(x=>nF(m.invoice)&&nF(x.n_factura)===nF(m.invoice)&&(!prov||nF(x.proveedor)===prov));
     // Fecha de recepción: la de la última corrección si la hubo; si no, la de confirmación.
+    // Recepciones antiguas con el código provisional: se actualizan al código final de la guardada.
+    if(rc&&m.codigo&&nF(rc.codigo)!==nF(m.codigo)&&esMaestroImp()){
+      rc.codigo=m.codigo;recApi('/api/recepcion/'+encodeURIComponent(rc.id)+'/codigo','PUT',{codigo:m.codigo}).catch(()=>{});
+    }
     const f=rc&&(rc.modificada_en||rc.validado_en||rc.actualizado_en);
     if(f){const d=new Date(f),p=n=>String(n).padStart(2,'0');
       td.innerHTML=isNaN(d)?esc(f):(p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear());

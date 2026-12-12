@@ -375,6 +375,10 @@ module.exports = function registrarImportacion({
     if (_colsEnt.has('status')) w.push(`LOWER(COALESCE(${a}\`status\`,'')) NOT IN (${ESTADOS_ANULADA.map(x => "'" + x + "'").join(',')})`);
     // Anulada «por corrección»: la ERP deja la entrada con sus movimientos revertidos (neto 0).
     const ref = alias ? alias + '.id' : 'stock_entries.id';
+    // Anulada que la ERP deja «vacía» (cabecera con todos sus datos pero sin productos):
+    // sin movimientos y sin lotes → no cuenta como subida.
+    w.push(`(EXISTS (SELECT 1 FROM stock_movements mv WHERE mv.reference_type = 'App\\\\Models\\\\StockEntry' AND mv.reference_id = ${ref})
+      OR EXISTS (SELECT 1 FROM stock_batches sbx WHERE sbx.stock_entry_id = ${ref}))`);
     w.push(`NOT (EXISTS (SELECT 1 FROM stock_movements mv WHERE mv.reference_type = 'App\\\\Models\\\\StockEntry' AND mv.reference_id = ${ref})
       AND (SELECT COALESCE(SUM(mv.quantity),0) FROM stock_movements mv WHERE mv.reference_type = 'App\\\\Models\\\\StockEntry' AND mv.reference_id = ${ref}) = 0)`);
     return w.length ? ' AND ' + w.join(' AND ') : '';
@@ -561,12 +565,14 @@ module.exports = function registrarImportacion({
         if (plan.length) {
           for (const { t, c } of plan) {
             try {
+              const filtro = t === 'stock_entries' ? await filtroEntradaVigente('') : '';
+              const selEst = (t === 'stock_entries' && _colsEnt && _colsEnt.has('status')) ? ', `status` AS estado' : '';
               const [rows] = await prodPool.query(
-                'SELECT `' + c + '` AS ref, id FROM `' + t + '` WHERE `' + c + '` IN (?)' + (t === 'stock_entries' ? await filtroEntradaVigente('') : '') + ' LIMIT 500', [need]);
+                'SELECT `' + c + '` AS ref, id' + selEst + ' FROM `' + t + '` WHERE `' + c + '` IN (?)' + filtro + ' LIMIT 500', [need]);
               rows.forEach(row => {
                 const val = String(row.ref == null ? '' : row.ref).trim().toUpperCase();
                 const i = upper.indexOf(val);
-                if (i >= 0 && !found[need[i]]) found[need[i]] = { subida: true, entry_id: row.id, tabla: t, campo: c };
+                if (i >= 0 && !found[need[i]]) found[need[i]] = { subida: true, entry_id: row.id, tabla: t, campo: c, estado: row.estado || '' };
               });
             } catch (e) { /* la tabla puede no tener 'id' u otra cosa: se ignora */ }
             if (Object.keys(found).length === need.length) break;

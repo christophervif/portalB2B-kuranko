@@ -1520,7 +1520,8 @@ async function guardarImportacion(){
     const st=$('save_status'); if(st) st.textContent='revisando ERP…';
     const est=await _estadoErpDe(dup);
     if(st) st.textContent='';
-    const puede=est==='pendiente';
+    // «↩ Corregir» confirmado: el ingreso anterior ya se anuló en la ERP → se puede reemplazar.
+    const puede=est==='pendiente'||(est==='subida'&&!!dup.corrigiendo);
     const motivo=puede?'Su estado en el ERP es «Pendiente», así que puedes reemplazarla (se conserva su # y su lugar en la lista).'
       : est==='subida'?'No se puede reemplazar: su ingreso ya está subido al ERP.'
       : est==='sincodigo'?'No se puede reemplazar: la guardada no tiene código para verificar en el ERP.'
@@ -1601,7 +1602,12 @@ async function corregirImportacion(id){
   catch(e){alert('No se pudo revisar la ERP: '+e.message);return;}
   const hit=cands.map(c=>mapa[c]).find(Boolean);
   cands.forEach(c=>{_erpChk[c]=mapa[c]&&mapa[c].subida?mapa[c]:false;});
-  if(hit){alert('Primero anula el ingreso en la ERP.\n\nTodavía está vigente: entrada #'+hit.entry_id+' (Ref. importación '+cands.join(' / ')+').\nCuando lo anules vuelve a pulsar «↩ Corregir».');_erpPintaTodo();return;}
+  if(hit){
+    // La ERP puede marcar la anulación de una forma que el portal no reconoce: se permite seguir
+    // si confirmas que ya la anulaste (queda marcada «en corrección» para poder reemplazarla).
+    if(!confirm('El portal todavía ve el ingreso en la ERP: entrada #'+hit.entry_id+(hit.estado?' (estado en la ERP: «'+hit.estado+'»)':'')+' (Ref. importación '+cands.join(' / ')+').\n\n¿Ya lo ANULASTE en la ERP (p. ej. sale «Corregida» con total 0)?\n\nAceptar = sí, ya está anulado: continuar con la corrección.\nCancelar = no, primero lo anulo.')){_erpPintaTodo();return;}
+  }
+  rec.corrigiendo=new Date().toISOString().slice(0,16).replace('T',' ');
   const recep=await recepcionDeGuardada(rec);
   if(!recep){
     if(!confirm('El ingreso ya no está en la ERP ✓\n\nEsta importación no tiene recepción de almacén. Para corregir: «Cargar» → corrige el SKU en Factura → SKU → Calculadora → Guardar (elige reemplazar) → 📋 Para ERP.\n\n¿La cargo ahora?'))return;
@@ -1686,14 +1692,27 @@ function _erpPinta(s){
   if(!visto) return false;
   if(hit){
     // Subida: además se revisa sola contra el Excel «Ingreso» (una vez; si coincide queda guardado)
-    const rec=saved.find(x=>x.id===s.dataset.id), v=rec&&rec.erpVerif;
+    const rec=saved.find(x=>x.id===s.dataset.id);
+    // «Coincide» guardado de OTRA entrada (p. ej. la anulada): se descarta y se vuelve a revisar.
+    if(rec&&rec.erpVerif&&Array.isArray(rec.erpVerif.entradas)&&rec.erpVerif.entradas.length&&!rec.erpVerif.entradas.map(String).includes(String(hit.entry_id))){
+      delete rec.erpVerif;_erpRevisadas.delete(rec.id);persistOne(rec);
+    }
+    const v=rec&&rec.erpVerif;
     const base='display:inline-block;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:800;';
     const tt='Registrada en el ERP (ingreso #'+esc(hit.entry_id)+')';
-    if(v&&v.ok) s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff" title="'+tt+'. Revisada '+esc(v.at||'')+': productos, cantidades y costos iguales al Excel «Ingreso».">✓ Subida y coincide</span>';
+    if(rec&&rec.corrigiendo) s.innerHTML='<span style="'+base+'background:#f59e0b;color:#111" title="Marcada para corrección el '+esc(rec.corrigiendo)+': el ingreso anterior se anuló en la ERP. Al guardar la versión corregida se reemplaza.">↩ En corrección</span>';
+    else if(v&&v.ok) s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff" title="'+tt+'. Revisada '+esc(v.at||'')+': productos, cantidades y costos iguales al Excel «Ingreso».">✓ Subida y coincide</span>';
     else if(v&&v.ok===false) s.innerHTML='<span style="'+base+'background:#dc2626;color:#fff;cursor:pointer" title="'+tt+'. Clic para ver las diferencias con el Excel «Ingreso»." onclick="verificarErp(\''+esc(s.dataset.id)+'\')">⚠ Subida · '+v.n+' dif.</span>';
     else{ s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff;opacity:.75" title="'+tt+'. Revisando contra el Excel «Ingreso»…">✓ Subida · revisando…</span>'; if(rec)_erpVerifEncolar(rec); }
   }
-  else s.innerHTML='<span style="display:inline-block;background:#e2e8f0;color:#475569;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:600" title="Aún no aparece en el ERP de Renzo">Pendiente</span>';
+  else{
+    // Ya no está en la ERP (p. ej. se anuló): se borra el «coincide» guardado.
+    const rec=saved.find(x=>x.id===s.dataset.id);
+    if(rec&&rec.erpVerif){delete rec.erpVerif;_erpRevisadas.delete(rec.id);persistOne(rec);}
+    s.innerHTML=(rec&&rec.corrigiendo)
+      ?'<span style="display:inline-block;background:#f59e0b;color:#111;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:800" title="El ingreso anterior se anuló en la ERP. Falta subir el corregido.">↩ En corrección</span>'
+      :'<span style="display:inline-block;background:#e2e8f0;color:#475569;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:600" title="Aún no aparece en el ERP de Renzo">Pendiente</span>';
+  }
   return true;
 }
 function _erpSpans(){ const box=$('savedList'); return (box&&box.querySelectorAll)?[...box.querySelectorAll('.erp-chk')]:[]; }

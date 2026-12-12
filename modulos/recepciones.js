@@ -408,9 +408,12 @@ module.exports = function registrarRecepciones({
         const [b2] = await portalPool.query(`SELECT 1 FROM imp_importaciones WHERE codigo = ? LIMIT 1`, [nFac]);
         if (b2.length) guardada = true;
       }
-      if (guardada)
+      // forzar: corrección después de ANULAR el ingreso en el ERP (p. ej. un SKU mal asignado).
+      // Se reabre aunque ya esté guardada; al reconfirmar se vuelve a costear y se reemplaza la guardada.
+      const forzar = !!(req.body && req.body.forzar);
+      if (guardada && !forzar)
         return res.status(409).json({ error: 'No se puede reabrir: el ingreso ya está guardado en Importaciones (guardados).' });
-      await portalPool.query(`UPDATE imp_recepciones SET estado='borrador' WHERE id = ?`, [req.params.id]);
+      await portalPool.query(`UPDATE imp_recepciones SET estado='borrador', archivada=0 WHERE id = ?`, [req.params.id]);
       res.json({ ok: true, estado: 'borrador' });
     } catch (e) {
       console.error('[recepciones] reabrir', e.message);

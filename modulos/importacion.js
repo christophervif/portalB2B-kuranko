@@ -363,6 +363,16 @@ module.exports = function registrarImportacion({
   // Caché por referencia (positivos y negativos) para no golpear el ERP en cada
   // render. TTL corto: si subes un ingreso, se refleja en pocos minutos.
   const _erpCache = new Map(); // refUpper -> { hit:{...}|null, at }
+  // Entradas ANULADAS en el ERP no cuentan como «subida» (para poder corregir y volver a subir).
+  // Se detecta sola la forma de anular: deleted_at / voided_at / cancelled_at / status.
+  let _colsEnt = null;
+  async function filtroEntradaVigente(alias) {
+    if (!_colsEnt) { try { const [c] = await prodPool.query('SHOW COLUMNS FROM stock_entries'); _colsEnt = new Set(c.map(x => x.Field)); } catch (e) { _colsEnt = new Set(); } }
+    const a = alias ? alias + '.' : '', w = [];
+    ['deleted_at', 'voided_at', 'cancelled_at', 'canceled_at', 'annulled_at'].forEach(c => { if (_colsEnt.has(c)) w.push(a + '`' + c + '` IS NULL'); });
+    if (_colsEnt.has('status')) w.push(`COALESCE(${a}\`status\`,'') NOT IN ('cancelled','canceled','anulado','anulada','voided','void','annulled')`);
+    return w.length ? ' AND ' + w.join(' AND ') : '';
+  }
   const ERP_TTL = 5 * 60 * 1000;
   // ── Revisar que el ingreso subido al ERP coincide con el Excel «Ingreso» ────
   //    El navegador manda las filas del Excel (SKU, cantidad, costo unitario sin y
@@ -432,12 +442,12 @@ module.exports = function registrarImportacion({
       let entradas = [], por = '';
       if (refs.length) {
         const [r1] = await prodPool.query(
-          `SELECT id, importacion_ref AS ref, reference_number AS doc, operation_type_code AS codigo FROM stock_entries WHERE importacion_ref IN (?)`, [refs]);
+          `SELECT id, importacion_ref AS ref, reference_number AS doc, operation_type_code AS codigo FROM stock_entries WHERE importacion_ref IN (?)` + (await filtroEntradaVigente('')), [refs]);
         entradas = r1; por = 'Ref. importación';
       }
       if (!entradas.length && factura) {
         const [r2_] = await prodPool.query(
-          `SELECT id, importacion_ref AS ref, reference_number AS doc, operation_type_code AS codigo FROM stock_entries WHERE UPPER(TRIM(reference_number)) = ?`, [factura.toUpperCase()]);
+          `SELECT id, importacion_ref AS ref, reference_number AS doc, operation_type_code AS codigo FROM stock_entries WHERE UPPER(TRIM(reference_number)) = ?` + (await filtroEntradaVigente('')), [factura.toUpperCase()]);
         entradas = r2_; por = 'N° de factura';
       }
       if (!entradas.length) return res.json({ encontrada: false, refs, factura });
@@ -535,7 +545,7 @@ module.exports = function registrarImportacion({
       const need = [];
       refs.forEach(r => {
         const c = _erpCache.get(r.toUpperCase());
-        if (c && (now - c.at) < ERP_TTL) { if (c.hit) resp[r] = c.hit; }
+        if (c && !req.body.fresco && (now - c.at) < ERP_TTL) { if (c.hit) resp[r] = c.hit; }
         else need.push(r);
       });
       if (need.length) {
@@ -546,7 +556,7 @@ module.exports = function registrarImportacion({
           for (const { t, c } of plan) {
             try {
               const [rows] = await prodPool.query(
-                'SELECT `' + c + '` AS ref, id FROM `' + t + '` WHERE `' + c + '` IN (?) LIMIT 500', [need]);
+                'SELECT `' + c + '` AS ref, id FROM `' + t + '` WHERE `' + c + '` IN (?)' + (t === 'stock_entries' ? await filtroEntradaVigente('') : '') + ' LIMIT 500', [need]);
               rows.forEach(row => {
                 const val = String(row.ref == null ? '' : row.ref).trim().toUpperCase();
                 const i = upper.indexOf(val);

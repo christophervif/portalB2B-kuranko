@@ -1548,7 +1548,7 @@ function renderSavedList(){
   // Los guardados internos de recepción (imprec_*) no se listan aquí; se usan desde la pestaña Recepción.
   const visibles=saved.filter(r=>!String(r.id).startsWith('imprec_'));
   if(!visibles.length){box.innerHTML='<div class="hint">Aún no hay importaciones guardadas.</div>';return;}
-  box.innerHTML='<div class="tw"><table class="tbl-saved"><thead><tr><th>#</th><th>Tipo</th><th>Nombre</th><th>Provee-<br>dor</th><th>N°<br>imp.</th><th title="Tracking registrado en Seguimiento (courier y N° de guía)">Tracking</th><th class="n" title="Costo total puesto en almacén: FOB + flete + gastos + impuestos no deducibles (costo de inventario, en soles)">Costo<br>total S/</th><th class="n" title="Flete en soles">Flete<br>S/</th><th class="n" title="Costo logístico total puerta a puerta (CIF + origen + locales) en soles">C. logíst.<br>p/p S/</th><th class="n" title="Costo de flete en soles por kilo (flete total en soles ÷ peso total en kg)">Flete/kg<br>S/</th><th>Guar-<br>dada</th><th title="¿El ingreso ya se subió al sistema de Renzo? (busca la Ref. importación)">ERP</th><th>Acciones</th></tr></thead><tbody>'+
+  box.innerHTML='<div class="tw"><table class="tbl-saved"><thead><tr><th>#</th><th>Tipo</th><th>Nombre</th><th>Provee-<br>dor</th><th>N°<br>factura</th><th title="Tracking registrado en Seguimiento (courier y N° de guía)">Tracking</th><th class="n" title="Costo total puesto en almacén: FOB + flete + gastos + impuestos no deducibles (costo de inventario, en soles)">Costo<br>total S/</th><th class="n" title="Flete en soles">Flete<br>S/</th><th class="n" title="Costo logístico total puerta a puerta (CIF + origen + locales) en soles">C. logíst.<br>p/p S/</th><th class="n" title="Costo de flete en soles por kilo (flete total en soles ÷ peso total en kg)">Flete/kg<br>S/</th><th>Guar-<br>dada</th><th title="¿El ingreso ya se subió al sistema de Renzo? (busca la Ref. importación)">ERP</th><th>Acciones</th></tr></thead><tbody>'+
     visibles.map(r=>{let R={items:[],totals:{}};try{R=computeImport(r.state);}catch(e){}const tt=R.totals||{};
       const costoTotal=sum((R.items||[]).map(it=>(+it.unitSin||0)*(+it.cantidad||0)));
       // Peso total para el flete/kg: el de los ítems; si están en 0 (courier / RegSerie
@@ -1556,12 +1556,39 @@ function renderSavedList(){
       let kg=sum(((r.state&&r.state.items)||[]).map(it=>+it.peso||0));
       if(!kg){const dua=r.state&&r.state.dua;if(dua){kg=(+_dnum(dua.header&&dua.header['Peso Bruto KG']))||sum((dua.series||[]).map(s=>+_dnum(s['PESO BRUTO KG'])))||sum((dua.series||[]).map(s=>+(s.peso)||0));}}
       const fleteKg=(kg>0)?((+tt.costoFleteSoles||0)/kg):null;
-      return `<tr data-id="${esc(r.id)}"><td>${r.n}</td><td>${esc(r.tipo)}${r.tipo==='Compra'?' <span class="badge b-exact">real</span>':' <span class="badge b-rev">teórico</span>'}</td><td>${esc(r.nombre)}</td><td>${esc((r.meta.proveedorNombre||r.meta.proveedor||'').split('(')[0])}</td><td>${esc(r.meta.numImp||'')}</td><td class="trk-cell" data-id="${esc(r.id)}"><span class="hint">…</span></td><td class="n">${n2(costoTotal)}</td><td class="n">${n2(tt.costoFleteSoles)}</td><td class="n">${n2(tt.costoLogisticoTotal)}</td><td class="n" title="${kg>0?('flete '+n2(tt.costoFleteSoles)+' S/ ÷ '+n2(kg)+' kg (bruto)'):'sin peso registrado'}">${fleteKg==null?'—':n2(fleteKg)}</td><td class="nm">${esc(r.savedAt)}</td>
+      return `<tr data-id="${esc(r.id)}"><td>${r.n}</td><td>${esc(r.tipo)}${r.tipo==='Compra'?' <span class="badge b-exact">real</span>':' <span class="badge b-rev">teórico</span>'}</td><td>${esc(r.nombre)}</td><td>${esc((r.meta.proveedorNombre||r.meta.proveedor||'').split('(')[0])}</td><td class="nm" style="white-space:nowrap">${esc(r.meta.invoice||'—')}</td><td class="trk-cell" data-id="${esc(r.id)}"><span class="hint">…</span></td><td class="n">${n2(costoTotal)}</td><td class="n">${n2(tt.costoFleteSoles)}</td><td class="n">${n2(tt.costoLogisticoTotal)}</td><td class="n" title="${kg>0?('flete '+n2(tt.costoFleteSoles)+' S/ ÷ '+n2(kg)+' kg (bruto)'):'sin peso registrado'}">${fleteKg==null?'—':n2(fleteKg)}</td><td class="nm">${esc(r.savedAt)}</td>
       <td class="nm"><span class="erp-chk" data-id="${esc(r.id)}" data-refs="${esc(_refCands(r).join('|'))}"><span class="hint">…</span></span></td>
-      <td class="acc"><button class="btn-sm" onclick="cargarImportacion('${r.id}')">Cargar</button> <button class="btn-sm" onclick="exportImportExcel('${r.id}')">Excel</button> <button class="btn-sm" onclick="exportIngresoSaved('${r.id}')">Ingreso</button> <button class="btn-sm" style="background:#2563eb;color:#fff" title="Copia los datos del ingreso para llenar la Entrada de Stock en la ERP con el marcador «Llenar en ERP»" onclick="copiarParaErp('${r.id}')">📋 Para ERP</button> ${(r.state&&r.state.dua&&((r.state.dua.series&&r.state.dua.series.length)||r.state.dua.header))?`<button class="btn-sm" onclick="exportDuaSaved('${r.id}')">DUA</button> `:''}<button class="btn-sm" onclick="exportImportPDF('${r.id}')">PDF</button> <span class="btn-del" onclick="eliminarImportacion('${r.id}')">✕</span></td></tr>`;}).join('')+'</tbody></table></div>'
+      <td class="acc"><button class="btn-sm" onclick="cargarImportacion('${r.id}')">Cargar</button> <button class="btn-sm" onclick="exportImportExcel('${r.id}')">Excel</button> <button class="btn-sm" onclick="exportIngresoSaved('${r.id}')">Ingreso</button> <button class="btn-sm" style="background:#2563eb;color:#fff" title="Copia los datos del ingreso para llenar la Entrada de Stock en la ERP con el marcador «Llenar en ERP»" onclick="copiarParaErp('${r.id}')">📋 Para ERP</button> ${(r.state&&r.state.dua&&((r.state.dua.series&&r.state.dua.series.length)||r.state.dua.header))?`<button class="btn-sm" onclick="exportDuaSaved('${r.id}')">DUA</button> `:''}<button class="btn-sm" onclick="exportImportPDF('${r.id}')">PDF</button> ${esMaestroImp()?`<button class="btn-sm" style="border-color:#f59e0b;color:#b45309" title="Corregir un error (p. ej. un SKU mal asignado) en una importación ya subida: primero anula el ingreso en la ERP" onclick="corregirImportacion('${r.id}')">↩ Corregir</button> `:''}<span class="btn-del" onclick="eliminarImportacion('${r.id}')">✕</span></td></tr>`;}).join('')+'</tbody></table></div>'
       +'<div class="actions" style="margin-top:8px"><button class="btn-sm" onclick="exportResumenGeneral()">⬇ Exportar tabla general (resumen + detalle)</button></div>';
   marcarSubidasERP();
   pintarTracking();
+}
+// ── Corregir una importación YA subida a la ERP (p. ej. SKU mal asignado) ──
+// 1) Debe estar ANULADO el ingreso en la ERP (se comprueba). 2) Se reabre su recepción
+// para que el almacén corrija el SKU y reconfirme. 3) Luego: Recepción → costear →
+// Guardar (reemplaza esta guardada) → 📋 Para ERP.
+async function corregirImportacion(id){
+  const rec=saved.find(x=>x.id===id);if(!rec)return;
+  const cands=_refCands(rec);
+  // Estado en la ERP sin caché (por si se acaba de anular)
+  let mapa={};
+  try{const r=await fetch(API+'/erp-subidas',{method:'POST',headers:_authHeaders(true),body:JSON.stringify({refs:cands,fresco:true})});
+    if(!r.ok)throw new Error('API '+r.status);mapa=await r.json();}
+  catch(e){alert('No se pudo revisar la ERP: '+e.message);return;}
+  const hit=cands.map(c=>mapa[c]).find(Boolean);
+  cands.forEach(c=>{_erpChk[c]=mapa[c]&&mapa[c].subida?mapa[c]:false;});
+  if(hit){alert('Primero anula el ingreso en la ERP.\n\nTodavía está vigente: entrada #'+hit.entry_id+' (Ref. importación '+cands.join(' / ')+').\nCuando lo anules vuelve a pulsar «↩ Corregir».');_erpPintaTodo();return;}
+  const recep=await recepcionDeGuardada(rec);
+  if(!recep){
+    if(!confirm('El ingreso ya no está en la ERP ✓\n\nEsta importación no tiene recepción de almacén. Para corregir: «Cargar» → corrige el SKU en Factura → SKU → Calculadora → Guardar (elige reemplazar) → 📋 Para ERP.\n\n¿La cargo ahora?'))return;
+    delete rec.erpVerif;persistOne(rec);cargarImportacion(id);return;
+  }
+  if(!confirm('El ingreso ya no está en la ERP ✓\n\nSe REABRIRÁ la recepción de la factura «'+(recep.n_factura||'')+'» para que el almacén corrija el SKU y la vuelva a confirmar.\n\nDespués: pestaña Recepción → costear → Guardar (reemplaza esta guardada) → 📋 Para ERP.\n\n¿Reabrir?'))return;
+  try{await recApi('/api/recepcion/'+encodeURIComponent(recep.id)+'/reabrir','PUT',{forzar:true});}
+  catch(e){alert('No se pudo reabrir la recepción: '+e.message);return;}
+  delete rec.erpVerif;_erpRevisadas.delete(rec.id);persistOne(rec);renderSavedList();
+  if(typeof cargarRecepLista==='function')cargarRecepLista();
+  alert('✓ Recepción reabierta. El almacén ya puede corregir el SKU y reconfirmarla.\n\nCuando la reconfirme aparecerá en la pestaña Recepción para costearla y guardarla otra vez (reemplazando esta).');
 }
 // ── Tracking de cada guardada (desde Seguimiento) + buscador ──
 // Se busca el envío por N° de importación/código (importacion_id) o por N° de factura.

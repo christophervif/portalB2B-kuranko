@@ -203,8 +203,12 @@ module.exports = function registrarRecepciones({
 
     const [prev] = await portalPool.query(`SELECT items, estado FROM imp_recepciones WHERE id = ?`, [String(b.id)]);
     let items = itemsCarga;
+    // CORRECCIÓN DE FACTURA (solo admin maestro): actualiza las líneas de una recepción ya
+    // validada (p. ej. la factura decía 2 válvulas y en el sistema es 1 pack). Conserva lo que
+    // confirmó el almacén, su estado/fecha de validación y NO toca Seguimiento (tracking, etc.).
+    const corregir = !!b.forzar && prev.length && prev[0].estado === 'validada';
     if (prev.length) {
-      if (prev[0].estado === 'validada') { const e = new Error('Esta recepción ya fue validada por el almacén; no se puede reenviar.'); e.code = 409; throw e; }
+      if (prev[0].estado === 'validada' && !corregir) { const e = new Error('Esta recepción ya fue validada por el almacén; no se puede reenviar.'); e.code = 409; throw e; }
       // Conservar lo que el almacén YA adelantó. Se empareja por CÓDIGO de la
       // factura (y por posición entre códigos repetidos), NO por sku_sugerido:
       // así, aunque el sistema sugiera otro SKU al reenviar, no se pierde lo que
@@ -216,7 +220,13 @@ module.exports = function registrarRecepciones({
       items = itemsCarga.map(i => {
         const cola = colas[normCod(i.codigo)];
         const prevIt = (cola && cola.length) ? cola.shift() : null;
-        return fusionarValidacion(i, prevIt || {});
+        const it = fusionarValidacion(i, prevIt || {});
+        if (corregir && prevIt && Number(prevIt.cantidad) !== Number(i.cantidad)) {
+          // Si el almacén dijo «llegó completo», sigue completo con la cantidad corregida.
+          if (prevIt.cuadra === true) it.cant_recibida = numOrNull(i.cantidad);
+          it.nota = s(`Factura corregida: ${prevIt.cantidad} → ${i.cantidad}` + (it.nota ? ' · ' + it.nota : '')).slice(0, 300);
+        }
+        return it;
       });
       // Re-adjuntar los EXTRA que agregó el almacén (no vienen en la carga de factura).
       antes.filter(i => i.es_extra).forEach(e => items.push(e));
@@ -224,6 +234,11 @@ module.exports = function registrarRecepciones({
       items = itemsCarga.map(i => fusionarValidacion(i, {}));
     }
 
+    if (corregir) {
+      await portalPool.query(`UPDATE imp_recepciones SET items = ?, modificada_en = NOW() WHERE id = ?`,
+        [JSON.stringify(items), String(b.id)]);
+      return { ok: true, id: String(b.id), corregida: true };
+    }
     await portalPool.query(
       `INSERT INTO imp_recepciones (id, importacion_id, codigo, proveedor, empresa, n_factura, tipo, estado, items)
        VALUES (?,?,?,?,?,?,?, 'pendiente', ?)
@@ -237,7 +252,10 @@ module.exports = function registrarRecepciones({
 
   app.post('/api/recepcion', authAdmin, mRec, async (req, res) => {
     try {
-      const r = await upsertRecepcion(req.body || {});
+      const body = Object.assign({}, req.body || {});
+      if (body.forzar && !(req.admin && req.admin.maestro))
+        return res.status(403).json({ error: 'Solo el administrador puede corregir una recepción ya confirmada.' });
+      const r = await upsertRecepcion(body);
       res.json(r);
     } catch (e) {
       const code = (e.code === 400 || e.code === 409) ? e.code : 500;

@@ -973,21 +973,32 @@ async function enviarARecepcion(){
   }catch(e){ existe=null; }
   // Respaldo: match por id exacto (por si el proveedor quedó escrito distinto).
   if(!existe){ try{ const x=await recApi('/api/recepcion/'+encodeURIComponent(id)); if(x)existe=x; }catch(_){ existe=null; } }
+  let forzar=false;
   if(existe){
     idFinal=existe.id; // ← reutiliza el id existente: NO se crea otra recepción
     if(existe.estado==='validada'){
-      if(existe.archivada){ alert('Esta factura ("'+(existe.n_factura||'')+'") ya fue recepcionada, costeada y archivada. No necesitas reenviarla: ya está en 💾 Guardadas.'); return; }
-      alert('⚠ Ya existe una recepción para la factura "'+(existe.n_factura||'')+'" y el almacén YA la validó. No se puede reemplazar. Si de verdad quieres rehacerla, elimínala primero desde la pestaña Recepciones.');
-      return;
-    }
-    if(!confirm('Ya hay una recepción para la factura "'+(existe.n_factura||'')+'" (estado: '+existe.estado+').\n\nEsto NO crea otra: actualiza las líneas de la factura y MANTIENE lo que el almacén ya contó/confirmó y sus productos fuera de factura. ¿Continuar?')) return;
+      if(!esMaestroImp()){ alert('⚠ Ya existe una recepción para la factura "'+(existe.n_factura||'')+'" y el almacén YA la validó. Solo el administrador puede corregirla.'); return; }
+      // Corrección de factura (admin): actualiza las líneas SIN borrar lo confirmado por el
+      // almacén ni el Seguimiento (tracking, logística, etc.).
+      if(!confirm('La recepción de la factura "'+(existe.n_factura||'')+'" ya está CONFIRMADA'+(existe.archivada?' y costeada':'')+'.\n\n¿Corregirla con la factura actual?\n\n• Se actualizan cantidades/descripciones de las líneas.\n• Se conserva lo que confirmó el almacén (SKU, notas, destino) y su fecha de confirmación.\n• Si una línea estaba «llegó completo», queda completa con la cantidad nueva.\n• Cada línea cambiada queda con la nota «Factura corregida: antes → ahora».\n• NO se toca Seguimiento (tracking, logística, etc.).'))return;
+      forzar=true;
+    } else if(!confirm('Ya hay una recepción para la factura "'+(existe.n_factura||'')+'" (estado: '+existe.estado+').\n\nEsto NO crea otra: actualiza las líneas de la factura y MANTIENE lo que el almacén ya contó/confirmó.\n\n¿Continuar?')) return;
   } else {
     if(!confirm('¿Enviar esta carga al almacén para que la confirmen? (No incluye precios.)')) return;
   }
   aprenderSkus();
   try{
     await recApi('/api/recepcion','POST',{ id:idFinal, importacion_id:idFinal, codigo:codigoImportacion(), proveedor:provEnvio,
-      empresa:m.empresa||'', n_factura:m.invoice||'', tipo:'compra', items:lineas });
+      empresa:m.empresa||'', n_factura:m.invoice||'', tipo:'compra', items:lineas, forzar });
+    if(forzar){
+      // Corrección: solo se actualiza la tabla de la factura guardada con la recepción; el
+      // costeo (Calculadora) y las Guardadas NO se tocan.
+      const ip=saved.find(x=>x.id==='imprec_'+idFinal);
+      if(ip&&facMatches&&facMatches.length){ip.fac=facMatches.map(({cand,...x})=>x);persistOne(ip);}
+      alert('✓ Recepción corregida. Las líneas cambiadas quedaron con la nota «Factura corregida». Seguimiento y tracking no se tocaron.');
+      tab('recep');
+      return;
+    }
     // Asegurar que las líneas de costeo estén armadas desde la factura antes de guardar el estado.
     items=facMatches.filter(x=>x.sku).map(mm=>({parte:mm.item,codigo:mm.sku,desc:mm.desc,precioEXW:mm.exw,cantidad:mm.qty,peso:0,partida:'',avLib:'',exwAduanas:'',descTotal:(mm.total!=null?mm.total:''),split:mm.split||''}));
     // Guardar el costeo completo ligado a esta recepción, para poder retomarlo cuando el almacén valide.
@@ -1070,6 +1081,7 @@ async function cargarRecepLista(){
     return `<div class="btn-sm" style="display:block;width:100%;text-align:left;margin:5px 0;padding:9px 11px"${marca} onclick="abrirRecepEnImp('${idJs}')">
       ${btnDel}<b>${esc(r.proveedor||'(sin proveedor)')}</b> · Fact. ${esc(r.n_factura||'—')} ${est}${dif}
       <span class="hint">(${r.n_items} ítem(s)${r.almacen_nombre?(' · '+esc(r.almacen_nombre)):''})</span>${r.id===cur?' — <b>esta importación</b>':''}
+      ${(r.validado_en||r.modificada_en)?'<div style="font-size:11px;margin-top:2px;color:#94a3b8">'+(r.modificada_en?'✎ corregida '+_recFecha(r.modificada_en)+(r.validado_en?' · confirmada '+_recFecha(r.validado_en):''):'✓ confirmada '+_recFecha(r.validado_en))+'</div>':''}
     </div>`;
   }).join('');
   // Abrir la de ESTA importación si está en la lista; si no, NO abrir una ajena
@@ -1128,6 +1140,7 @@ async function renderRecepArchivadas(cur){
     return `<div class="btn-sm" style="display:block;width:100%;text-align:left;margin:5px 0;padding:9px 11px"${marca} onclick="abrirRecepEnImp('${idJs}')">
       <b>${esc(r.proveedor||'(sin proveedor)')}</b> · Fact. ${esc(r.n_factura||'—')} <span class="badge b-rev" style="background:#ede9fe;color:#6d28d9">archivada · costeada</span>
       <span class="hint">(${r.n_items} ítem(s)${r.almacen_nombre?(' · '+esc(r.almacen_nombre)):''})</span>${r.id===cur?' — <b>esta importación</b>':''}
+      ${(r.validado_en||r.modificada_en)?'<div style="font-size:11px;margin-top:2px;color:#94a3b8">'+(r.modificada_en?'✎ corregida '+_recFecha(r.modificada_en)+(r.validado_en?' · confirmada '+_recFecha(r.validado_en):''):'✓ confirmada '+_recFecha(r.validado_en))+'</div>':''}
     </div>`;
   }).join('');
   box.innerHTML=`<details style="border:1px dashed #c4b5fd;border-radius:8px;padding:6px 9px;background:rgba(124,58,237,.04)">
@@ -1250,6 +1263,7 @@ function renderRecepEstado(){
     ${PR.hay?'':'<div class="hint" style="margin-top:4px">Sin precios: no encuentro la factura de esta recepción (ábrela en Factura → SKU o en 💾 Guardadas).</div>'}
     <div class="actions" style="margin-top:10px">
       ${esMaestroImp()?'<button class="btn-sm" onclick="recepGuardarCorreccion()">💾 Guardar correcciones de SKU</button>':''}
+      ${(esMaestroImp()&&val)?'<button class="btn-sm" style="border-color:#93c5fd;color:#1d4ed8" title="Abrir la factura de esta recepción en Factura → SKU para corregir cantidades/precios. No borra lo confirmado ni el Seguimiento." onclick="recepCorregirFactura()">✏ Corregir factura</button> ':''}
       ${(esMaestroImp()&&val&&!r.archivada)?'<button class="btn-sm" style="border-color:#fca5a5;color:#b91c1c" title="Quita el bloqueo para que el almacén pueda modificar y reconfirmar la recepción" onclick="recepReabrir()">🔓 Reabrir para el almacén</button>':''}
       ${(r.items||[]).some(i=>i.es_extra)?'<button class="btn-sm" onclick="exportExtrasDeRecep(recepImp)" title="Productos que llegaron y no estaban en la factura — se manejan aparte">⬇ Exportar fuera de factura</button>':''}
       ${(esMaestroImp()&&val&&!r.archivada)?'<button class="btn-sm" style="border-color:#c4b5fd;color:#6d28d9" title="Si ya hiciste el ingreso en el ERP por fuera, archívala para sacarla de la lista (queda en Archivadas)" onclick="recepArchivarManual()">🗄 Ya ingresada aparte — archivar</button>':''}
@@ -1263,6 +1277,15 @@ function _recFecha(dt){ if(!dt)return ''; const d=new Date(dt); if(isNaN(d))retu
 // Reabrir una recepción confirmada (opción del ADMIN, aquí en Importación): quita el
 // bloqueo para que el almacén la modifique y reconfirme. El backend impide reabrir si
 // el ingreso ya se guardó/costeó en Importaciones.
+// Abrir la factura de una recepción YA confirmada en Factura → SKU para corregirla
+// (cantidades, descripciones…). Luego «📥 Enviar a almacén» la actualiza sin borrar nada.
+function recepCorregirFactura(){
+  const r=recepImp; if(!r)return;
+  const ip=saved.find(x=>x.id==='imprec_'+r.id)||saved.find(x=>x.meta&&x.meta.recepId===r.id&&Array.isArray(x.fac)&&x.fac.length);
+  if(!ip||!Array.isArray(ip.fac)||!ip.fac.length){alert('No encuentro la tabla Factura → SKU de esta recepción. Carga la factura (o la guardada) y corrígela en Factura → SKU; luego «📥 Enviar a almacén».');return;}
+  cargarImportacion(ip.id); tab('factura');
+  setTimeout(()=>alert('Corrige la factura de «'+(r.n_factura||'')+'» (cantidad, precio…).\n\nLuego pulsa «📥 Enviar a almacén»: como ya está confirmada, te preguntará si quieres CORREGIRLA. Se conserva lo del almacén y no se toca Seguimiento.'),60);
+}
 async function recepReabrir(){
   const r=recepImp; if(!r)return;
   if(!confirm('¿Reabrir la recepción de la factura "'+(r.n_factura||'')+'" para que el almacén pueda modificarla otra vez?\n\nSe quita el bloqueo; quedará registrado que se reabrió.'))return;
@@ -1497,8 +1520,7 @@ async function guardarImportacion(){
     const st=$('save_status'); if(st) st.textContent='revisando ERP…';
     const est=await _estadoErpDe(dup);
     if(st) st.textContent='';
-    // «↩ Corregir» confirmado: el ingreso anterior ya se anuló en la ERP → se puede reemplazar.
-    const puede=est==='pendiente'||(est==='subida'&&!!dup.corrigiendo);
+    const puede=est==='pendiente';
     const motivo=puede?'Su estado en el ERP es «Pendiente», así que puedes reemplazarla (se conserva su # y su lugar en la lista).'
       : est==='subida'?'No se puede reemplazar: su ingreso ya está subido al ERP.'
       : est==='sincodigo'?'No se puede reemplazar: la guardada no tiene código para verificar en el ERP.'
@@ -1579,12 +1601,7 @@ async function corregirImportacion(id){
   catch(e){alert('No se pudo revisar la ERP: '+e.message);return;}
   const hit=cands.map(c=>mapa[c]).find(Boolean);
   cands.forEach(c=>{_erpChk[c]=mapa[c]&&mapa[c].subida?mapa[c]:false;});
-  if(hit){
-    // La ERP puede marcar la anulación de una forma que el portal no reconoce: se permite seguir
-    // si confirmas que ya la anulaste (queda marcada «en corrección» para poder reemplazarla).
-    if(!confirm('El portal todavía ve el ingreso en la ERP: entrada #'+hit.entry_id+' (Ref. importación '+cands.join(' / ')+').\n\n¿Ya lo ANULASTE en la ERP (p. ej. sale «Corregida» con total 0)?\n\nAceptar = sí, ya está anulado: continuar con la corrección.\nCancelar = no, primero lo anulo.')){_erpPintaTodo();return;}
-  }
-  rec.corrigiendo=new Date().toISOString().slice(0,16).replace('T',' ');
+  if(hit){alert('Primero anula el ingreso en la ERP.\n\nTodavía está vigente: entrada #'+hit.entry_id+' (Ref. importación '+cands.join(' / ')+').\nCuando lo anules vuelve a pulsar «↩ Corregir».');_erpPintaTodo();return;}
   const recep=await recepcionDeGuardada(rec);
   if(!recep){
     if(!confirm('El ingreso ya no está en la ERP ✓\n\nEsta importación no tiene recepción de almacén. Para corregir: «Cargar» → corrige el SKU en Factura → SKU → Calculadora → Guardar (elige reemplazar) → 📋 Para ERP.\n\n¿La cargo ahora?'))return;
@@ -1609,10 +1626,12 @@ async function pintarFechaRecepcion(){
     const m=r.meta||{},prov=nF((m.proveedorNombre||m.proveedor||'').split('(')[0]);
     const rc=_recepTodas.find(x=>m.recepId&&x.id===m.recepId)||
       _recepTodas.find(x=>nF(m.invoice)&&nF(x.n_factura)===nF(m.invoice)&&(!prov||nF(x.proveedor)===prov));
-    const f=rc&&(rc.validado_en||rc.actualizado_en);
+    // Fecha de recepción: la de la última corrección si la hubo; si no, la de confirmación.
+    const f=rc&&(rc.modificada_en||rc.validado_en||rc.actualizado_en);
     if(f){const d=new Date(f),p=n=>String(n).padStart(2,'0');
       td.innerHTML=isNaN(d)?esc(f):(p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear());
-      td.title='Recepción '+(rc.validado_en?'confirmada':'(sin confirmar)')+(rc.validado_por?' por '+rc.validado_por:'')+' · guardada '+r.savedAt;}
+      if(rc.modificada_en)td.innerHTML+=' <span title="corregida">✎</span>';
+      td.title=(rc.modificada_en?'Corregida '+_recFecha(rc.modificada_en)+' · ':'')+'Recepción '+(rc.validado_en?'confirmada '+_recFecha(rc.validado_en):'(sin confirmar)')+(rc.validado_por?' por '+rc.validado_por:'')+' · guardada '+r.savedAt;}
     else{td.innerHTML='<span title="Sin recepción de almacén">'+esc(r.savedAt.slice(0,10))+' <i>(guard.)</i></span>';}
   });
 }
@@ -1670,8 +1689,7 @@ function _erpPinta(s){
     const rec=saved.find(x=>x.id===s.dataset.id), v=rec&&rec.erpVerif;
     const base='display:inline-block;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:800;';
     const tt='Registrada en el ERP (ingreso #'+esc(hit.entry_id)+')';
-    if(rec&&rec.corrigiendo) s.innerHTML='<span style="'+base+'background:#f59e0b;color:#111" title="Marcada para corrección el '+esc(rec.corrigiendo)+': el ingreso anterior se anuló en la ERP. Al guardar la versión corregida se reemplaza.">↩ En corrección</span>';
-    else if(v&&v.ok) s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff" title="'+tt+'. Revisada '+esc(v.at||'')+': productos, cantidades y costos iguales al Excel «Ingreso».">✓ Subida y coincide</span>';
+    if(v&&v.ok) s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff" title="'+tt+'. Revisada '+esc(v.at||'')+': productos, cantidades y costos iguales al Excel «Ingreso».">✓ Subida y coincide</span>';
     else if(v&&v.ok===false) s.innerHTML='<span style="'+base+'background:#dc2626;color:#fff;cursor:pointer" title="'+tt+'. Clic para ver las diferencias con el Excel «Ingreso»." onclick="verificarErp(\''+esc(s.dataset.id)+'\')">⚠ Subida · '+v.n+' dif.</span>';
     else{ s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff;opacity:.75" title="'+tt+'. Revisando contra el Excel «Ingreso»…">✓ Subida · revisando…</span>'; if(rec)_erpVerifEncolar(rec); }
   }

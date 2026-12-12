@@ -366,11 +366,17 @@ module.exports = function registrarImportacion({
   // Entradas ANULADAS en el ERP no cuentan como «subida» (para poder corregir y volver a subir).
   // Se detecta sola la forma de anular: deleted_at / voided_at / cancelled_at / status.
   let _colsEnt = null;
+  const ESTADOS_ANULADA = ['cancelled', 'canceled', 'anulado', 'anulada', 'voided', 'void', 'annulled',
+    'corrected', 'corregida', 'corregido', 'reversed', 'revertida', 'revertido'];
   async function filtroEntradaVigente(alias) {
     if (!_colsEnt) { try { const [c] = await prodPool.query('SHOW COLUMNS FROM stock_entries'); _colsEnt = new Set(c.map(x => x.Field)); } catch (e) { _colsEnt = new Set(); } }
     const a = alias ? alias + '.' : '', w = [];
     ['deleted_at', 'voided_at', 'cancelled_at', 'canceled_at', 'annulled_at'].forEach(c => { if (_colsEnt.has(c)) w.push(a + '`' + c + '` IS NULL'); });
-    if (_colsEnt.has('status')) w.push(`COALESCE(${a}\`status\`,'') NOT IN ('cancelled','canceled','anulado','anulada','voided','void','annulled')`);
+    if (_colsEnt.has('status')) w.push(`LOWER(COALESCE(${a}\`status\`,'')) NOT IN (${ESTADOS_ANULADA.map(x => "'" + x + "'").join(',')})`);
+    // Anulada «por corrección»: la ERP deja la entrada con sus movimientos revertidos (neto 0).
+    const ref = alias ? alias + '.id' : 'stock_entries.id';
+    w.push(`NOT (EXISTS (SELECT 1 FROM stock_movements mv WHERE mv.reference_type = 'App\\\\Models\\\\StockEntry' AND mv.reference_id = ${ref})
+      AND (SELECT COALESCE(SUM(mv.quantity),0) FROM stock_movements mv WHERE mv.reference_type = 'App\\\\Models\\\\StockEntry' AND mv.reference_id = ${ref}) = 0)`);
     return w.length ? ' AND ' + w.join(' AND ') : '';
   }
   const ERP_TTL = 5 * 60 * 1000;

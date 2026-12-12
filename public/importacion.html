@@ -1548,7 +1548,7 @@ function renderSavedList(){
   // Los guardados internos de recepción (imprec_*) no se listan aquí; se usan desde la pestaña Recepción.
   const visibles=saved.filter(r=>!String(r.id).startsWith('imprec_'));
   if(!visibles.length){box.innerHTML='<div class="hint">Aún no hay importaciones guardadas.</div>';return;}
-  box.innerHTML='<div class="tw"><table class="tbl-saved"><thead><tr><th>#</th><th>Tipo</th><th>Nombre</th><th>Provee-<br>dor</th><th>N°<br>factura</th><th title="Tracking registrado en Seguimiento (courier y N° de guía)">Tracking</th><th class="n" title="Costo total puesto en almacén: FOB + flete + gastos + impuestos no deducibles (costo de inventario, en soles)">Costo<br>total S/</th><th class="n" title="Flete en soles">Flete<br>S/</th><th class="n" title="Costo logístico total puerta a puerta (CIF + origen + locales) en soles">C. logíst.<br>p/p S/</th><th class="n" title="Costo de flete en soles por kilo (flete total en soles ÷ peso total en kg)">Flete/kg<br>S/</th><th>Guar-<br>dada</th><th title="¿El ingreso ya se subió al sistema de Renzo? (busca la Ref. importación)">ERP</th><th>Acciones</th></tr></thead><tbody>'+
+  box.innerHTML='<div class="tw"><table class="tbl-saved"><thead><tr><th>#</th><th>Tipo</th><th>Nombre</th><th>Provee-<br>dor</th><th>N°<br>factura</th><th title="Tracking registrado en Seguimiento (courier y N° de guía)">Tracking</th><th class="n" title="Costo total puesto en almacén: FOB + flete + gastos + impuestos no deducibles (costo de inventario, en soles)">Costo<br>total S/</th><th class="n" title="Flete en soles">Flete<br>S/</th><th class="n" title="Costo logístico total puerta a puerta (CIF + origen + locales) en soles">C. logíst.<br>p/p S/</th><th class="n" title="Costo de flete en soles por kilo (flete total en soles ÷ peso total en kg)">Flete/kg<br>S/</th><th title="Fecha en que el almacén confirmó la recepción (si no tiene recepción: fecha en que se guardó)">Recep-<br>ción</th><th title="¿El ingreso ya se subió al sistema de Renzo? (busca la Ref. importación)">ERP</th><th>Acciones</th></tr></thead><tbody>'+
     visibles.map(r=>{let R={items:[],totals:{}};try{R=computeImport(r.state);}catch(e){}const tt=R.totals||{};
       const costoTotal=sum((R.items||[]).map(it=>(+it.unitSin||0)*(+it.cantidad||0)));
       // Peso total para el flete/kg: el de los ítems; si están en 0 (courier / RegSerie
@@ -1556,12 +1556,13 @@ function renderSavedList(){
       let kg=sum(((r.state&&r.state.items)||[]).map(it=>+it.peso||0));
       if(!kg){const dua=r.state&&r.state.dua;if(dua){kg=(+_dnum(dua.header&&dua.header['Peso Bruto KG']))||sum((dua.series||[]).map(s=>+_dnum(s['PESO BRUTO KG'])))||sum((dua.series||[]).map(s=>+(s.peso)||0));}}
       const fleteKg=(kg>0)?((+tt.costoFleteSoles||0)/kg):null;
-      return `<tr data-id="${esc(r.id)}"><td>${r.n}</td><td>${esc(r.tipo)}${r.tipo==='Compra'?' <span class="badge b-exact">real</span>':' <span class="badge b-rev">teórico</span>'}</td><td>${esc(r.nombre)}</td><td>${esc((r.meta.proveedorNombre||r.meta.proveedor||'').split('(')[0])}</td><td class="nm" style="white-space:nowrap">${esc(r.meta.invoice||'—')}</td><td class="trk-cell" data-id="${esc(r.id)}"><span class="hint">…</span></td><td class="n">${n2(costoTotal)}</td><td class="n">${n2(tt.costoFleteSoles)}</td><td class="n">${n2(tt.costoLogisticoTotal)}</td><td class="n" title="${kg>0?('flete '+n2(tt.costoFleteSoles)+' S/ ÷ '+n2(kg)+' kg (bruto)'):'sin peso registrado'}">${fleteKg==null?'—':n2(fleteKg)}</td><td class="nm">${esc(r.savedAt)}</td>
+      return `<tr data-id="${esc(r.id)}"><td>${r.n}</td><td>${esc(r.tipo)}${r.tipo==='Compra'?' <span class="badge b-exact">real</span>':' <span class="badge b-rev">teórico</span>'}</td><td>${esc(r.nombre)}</td><td>${esc((r.meta.proveedorNombre||r.meta.proveedor||'').split('(')[0])}</td><td class="nm" style="white-space:nowrap">${esc(r.meta.invoice||'—')}</td><td class="trk-cell" data-id="${esc(r.id)}"><span class="hint">…</span></td><td class="n">${n2(costoTotal)}</td><td class="n">${n2(tt.costoFleteSoles)}</td><td class="n">${n2(tt.costoLogisticoTotal)}</td><td class="n" title="${kg>0?('flete '+n2(tt.costoFleteSoles)+' S/ ÷ '+n2(kg)+' kg (bruto)'):'sin peso registrado'}">${fleteKg==null?'—':n2(fleteKg)}</td><td class="nm recep-cell" data-id="${esc(r.id)}" title="Guardada ${esc(r.savedAt)}">${esc(r.savedAt)}</td>
       <td class="nm"><span class="erp-chk" data-id="${esc(r.id)}" data-refs="${esc(_refCands(r).join('|'))}"><span class="hint">…</span></span></td>
       <td class="acc"><button class="btn-sm" onclick="cargarImportacion('${r.id}')">Cargar</button> <button class="btn-sm" onclick="exportImportExcel('${r.id}')">Excel</button> <button class="btn-sm" onclick="exportIngresoSaved('${r.id}')">Ingreso</button> <button class="btn-sm" style="background:#2563eb;color:#fff" title="Copia los datos del ingreso para llenar la Entrada de Stock en la ERP con el marcador «Llenar en ERP»" onclick="copiarParaErp('${r.id}')">📋 Para ERP</button> ${(r.state&&r.state.dua&&((r.state.dua.series&&r.state.dua.series.length)||r.state.dua.header))?`<button class="btn-sm" onclick="exportDuaSaved('${r.id}')">DUA</button> `:''}<button class="btn-sm" onclick="exportImportPDF('${r.id}')">PDF</button> ${esMaestroImp()?`<button class="btn-sm" style="border-color:#f59e0b;color:#b45309" title="Corregir un error (p. ej. un SKU mal asignado) en una importación ya subida: primero anula el ingreso en la ERP" onclick="corregirImportacion('${r.id}')">↩ Corregir</button> `:''}<span class="btn-del" onclick="eliminarImportacion('${r.id}')">✕</span></td></tr>`;}).join('')+'</tbody></table></div>'
       +'<div class="actions" style="margin-top:8px"><button class="btn-sm" onclick="exportResumenGeneral()">⬇ Exportar tabla general (resumen + detalle)</button></div>';
   marcarSubidasERP();
   pintarTracking();
+  pintarFechaRecepcion();
 }
 // ── Corregir una importación YA subida a la ERP (p. ej. SKU mal asignado) ──
 // 1) Debe estar ANULADO el ingreso en la ERP (se comprueba). 2) Se reabre su recepción
@@ -1589,6 +1590,25 @@ async function corregirImportacion(id){
   delete rec.erpVerif;_erpRevisadas.delete(rec.id);persistOne(rec);renderSavedList();
   if(typeof cargarRecepLista==='function')cargarRecepLista();
   alert('✓ Recepción reabierta. El almacén ya puede corregir el SKU y reconfirmarla.\n\nCuando la reconfirme aparecerá en la pestaña Recepción para costearla y guardarla otra vez (reemplazando esta).');
+}
+// ── Fecha de recepción (confirmación del almacén) de cada guardada ──
+let _recepTodas=null,_recepAt=0;
+async function pintarFechaRecepcion(){
+  if(!_recepTodas||Date.now()-_recepAt>2*60*1000){
+    try{_recepTodas=await recApi('/api/recepciones?incluir_archivadas=1')||[];_recepAt=Date.now();}catch(e){return;}
+  }
+  const nF=x=>String(x==null?'':x).replace(/[^A-Za-z0-9]/g,'').toUpperCase();
+  document.querySelectorAll('#savedList .recep-cell').forEach(td=>{
+    const r=saved.find(x=>x.id===td.dataset.id);if(!r)return;
+    const m=r.meta||{},prov=nF((m.proveedorNombre||m.proveedor||'').split('(')[0]);
+    const rc=_recepTodas.find(x=>m.recepId&&x.id===m.recepId)||
+      _recepTodas.find(x=>nF(m.invoice)&&nF(x.n_factura)===nF(m.invoice)&&(!prov||nF(x.proveedor)===prov));
+    const f=rc&&(rc.validado_en||rc.actualizado_en);
+    if(f){const d=new Date(f),p=n=>String(n).padStart(2,'0');
+      td.innerHTML=isNaN(d)?esc(f):(p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear());
+      td.title='Recepción '+(rc.validado_en?'confirmada':'(sin confirmar)')+(rc.validado_por?' por '+rc.validado_por:'')+' · guardada '+r.savedAt;}
+    else{td.innerHTML='<span title="Sin recepción de almacén">'+esc(r.savedAt.slice(0,10))+' <i>(guard.)</i></span>';}
+  });
 }
 // ── Tracking de cada guardada (desde Seguimiento) + buscador ──
 // Se busca el envío por N° de importación/código (importacion_id) o por N° de factura.

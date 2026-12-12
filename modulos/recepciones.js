@@ -67,6 +67,8 @@ module.exports = function registrarRecepciones({
     return {
       codigo: s(it && it.codigo).slice(0, 120),
       desc: s(it && (it.desc || it.descripcion)).slice(0, 500),
+      // Texto ORIGINAL de la factura (si desc es la traducción): el almacén ve ambos para comparar.
+      desc_original: s(it && it.desc_original).slice(0, 500),
       cantidad: numOrNull(it && it.cantidad),
       sku_sugerido: s(it && (it.sku_sugerido || it.sku)).slice(0, 120),
       confianza: s(it && it.confianza).slice(0, 20)  // exact|alta|rev|no|manual (nivel del match sugerido)
@@ -78,6 +80,7 @@ module.exports = function registrarRecepciones({
     return {
       codigo: base.codigo,
       desc: base.desc,
+      desc_original: s((base && base.desc_original) || (v && v.desc_original) || '').slice(0, 500),
       cantidad: base.cantidad,                       // cantidad de la factura (no editable por almacén)
       sku_sugerido: base.sku_sugerido,
       confianza: s((base && base.confianza) || '').slice(0, 20),  // del match de la factura (no lo cambia el almacén)

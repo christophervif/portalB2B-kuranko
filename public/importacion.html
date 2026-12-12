@@ -867,7 +867,7 @@ function renderFactura(){
     const divBadge=m.split?` <span class="badge b-rev" title="Línea dividida (grupo ${esc(m.split)})">✂ dividido</span>`:'';
     return`<tr data-fi="${i}"><td class="draghandle" onpointerdown="facDragStart(event,${i})" title="Arrastra para reordenar" style="cursor:grab;touch-action:none;user-select:none;text-align:center;font-weight:700;color:#64748b">⠿ ${i+1}</td>`+
       `<td><input class="sku" value="${esc(m.item||'')}" oninput="facMatches[${i}].item=this.value" style="min-width:90px"></td>`+
-      `<td><input value="${esc(m.desc||'')}" oninput="facMatches[${i}].desc=this.value" style="min-width:150px"></td>`+
+      `<td><input value="${esc(m.desc||'')}" title="${esc(m.desc||'')}" oninput="facMatches[${i}].desc=this.value" style="min-width:150px">${(m.desc_es&&m.desc_es!==m.desc)?`<div class="nm" style="margin-top:3px;max-width:260px" title="Traducción automática de la IA: la usa la búsqueda de SKU y la ve el almacén (junto al original). Revísala.">🇪🇸 ${esc(m.desc_es)}</div>`:''}</td>`+
       `<td><input type="number" value="${m.qty}" oninput="facMatches[${i}].qty=+this.value" style="min-width:56px"></td>`+
       `<td><input type="number" step="0.01" value="${m.exw}" oninput="facMatches[${i}].exw=+this.value" style="min-width:74px"></td>`+
       `<td><input type="number" step="0.01" value="${(m.total===''||m.total==null)?'':m.total}" oninput="facMatches[${i}].total=(this.value===''?'':+this.value)" placeholder="${n2((+m.exw||0)*(+m.qty||0))}" title="Total de la línea CON descuento; vacío = precio × cantidad" style="min-width:80px"></td>`+
@@ -957,7 +957,7 @@ async function enviarARecepcion(){
   if(!id){alert('Primero completa los datos de la importación (proveedor, N° importación, etc.).');return;}
   const m=_meta();
   const lineas=facMatches.filter(x=>x.item||x.desc||x.sku).map(x=>({
-    codigo:x.item||'', desc:x.desc_es||x.desc||'', cantidad:+x.qty||0, sku_sugerido:x.sku||'', confianza:x.tipo||'' }));
+    codigo:x.item||'', desc:x.desc_es||x.desc||'', desc_original:(x.desc_es&&x.desc&&x.desc_es!==x.desc)?x.desc:'', cantidad:+x.qty||0, sku_sugerido:x.sku||'', confianza:x.tipo||'' }));
   if(!lineas.length){alert('No hay ítems para enviar.');return;}
   // ¿Ya existe una recepción para esta MISMA factura? Se busca por N° de factura +
   // proveedor (normalizados), NO solo por el id: aunque el id derivado cambie un

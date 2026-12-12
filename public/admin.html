@@ -1130,6 +1130,7 @@ function renderRecItems(){
     const cls = (cuadra===false||['falta','sobra','no_llego'].includes(it.estado_item))?'diff':(cuadra===true?'ok':'');
     return `<div class="rec-item ${cls}" data-i="${i}">
       <div class="ri-desc">🧾 En factura: ${recEsc(it.desc)||'(sin descripción)'}</div>
+      ${(it.desc_original&&it.desc_original!==it.desc)?`<div style="font-size:12px;opacity:.75;margin-top:2px" title="Texto original de la factura (lo que viene en la caja). Arriba está la traducción automática: si no cuadra, guíate por este.">📄 Original: ${recEsc(it.desc_original)}</div>`:''}
       <div class="ri-cod">Cód. factura: ${recEsc(it.codigo)||'—'} · Cant. factura: <b>${it.cantidad==null?'—':it.cantidad}</b></div>
       <div style="margin:6px 0">Sugerido por el sistema: ${recConfianza(it.confianza)}</div>
       ${skuBloque}

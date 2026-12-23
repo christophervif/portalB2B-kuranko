@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/icono-192.png" sizes="192x192" type="image/png"><link rel="apple-touch-icon" href="/icono-180.png">
+<script src="/tema.js"></script>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Conteo físico — Kuranko</title>
+<style>
+:root{
+  --bg:#0a1030;--surface:#111a44;--surface2:#0e1640;--surface3:#18224e;
+  --border:#212b54;--text:#eef1f8;--text2:#c6cee2;--muted:#8a93b4;--muted2:#a2abca;
+  --accent:#FFB30D;--accent-text:#000726;--accent-h:#e6a00c;--hover:#1a2450;--white:#ffffff;
+  --bg-ok:#163a29;--fg-ok:#6ee59a;--bg-warn:#3d3315;--fg-warn:#ffcb52;--bg-r:#3f1c20;--fg-r:#f79a9a;
+  --bg-v:#2a2766;--fg-v:#cecbf6;
+  --radius:18px;--radius-sm:12px;
+  --shadow-sm:0 2px 8px rgba(0,0,0,.10);
+}
+[data-theme="light"]{
+  --bg:#f6f8fd;--surface:#ffffff;--surface2:#fbfcff;--surface3:#f2f5fb;
+  --border:#e3e9f5;--text:#1a2140;--text2:#4a5680;--muted:#9aa3c0;--muted2:#727e9f;
+  --hover:#f2f5fb;--white:#1a2140;
+  --bg-ok:#e8f8ef;--fg-ok:#1f9c56;--bg-warn:#fdf5db;--fg-warn:#9a6b00;--bg-r:#fdeded;--fg-r:#dc4b4b;
+  --bg-v:#eeedfc;--fg-v:#4b43b8;
+  --shadow-sm:0 2px 10px rgba(30,45,90,.04);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{overflow-x:hidden}
+body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;font-size:14px}
+.wrap{max-width:1240px;margin:0 auto;padding:1.25rem}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:1.1rem;box-shadow:var(--shadow-sm);margin-bottom:16px;min-width:0}
+h3{font-size:15px;font-weight:600;color:var(--white)}
+.desc{font-size:12.5px;color:var(--muted2);line-height:1.55}
+.fila{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.entre{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+input,select,textarea{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:9px 11px;font:inherit;font-size:16px;max-width:100%}
+.rev input,.rev select{font-size:13px;padding:7px 9px}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.btn{background:var(--accent);border:1px solid transparent;color:var(--accent-text);border-radius:var(--radius-sm);padding:10px 16px;font-size:14px;cursor:pointer;font-weight:600}
+.btn:hover{background:var(--accent-h)}.btn:disabled{opacity:.55;cursor:default}
+.btn-sec{background:var(--surface3);border-color:var(--border);color:var(--text2)}.btn-sec:hover{background:var(--hover)}
+.btn-ch{padding:6px 11px;font-size:12.5px;border-radius:9px}
+.btn-x{background:none;border:none;color:var(--muted2);cursor:pointer;font-size:13px;padding:8px;text-decoration:underline}
+.chip{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;white-space:nowrap}
+.c-r{background:var(--bg-r);color:var(--fg-r)}.c-w{background:var(--bg-warn);color:var(--fg-warn)}.c-ok{background:var(--bg-ok);color:var(--fg-ok)}
+.c-v{background:var(--bg-v);color:var(--fg-v)}.c-g{background:var(--surface3);color:var(--text2)}
+.seg{display:flex;gap:4px;background:var(--surface3);padding:4px;border-radius:12px;flex-wrap:wrap}
+.seg button{background:transparent;border:none;color:var(--text2);border-radius:9px;padding:9px 12px;font-size:13px;cursor:pointer;font-weight:600}
+.seg button.on{background:var(--accent);color:var(--accent-text)}
+.aviso{font-size:13px;border-radius:10px;padding:10px 12px;margin-bottom:12px;background:var(--bg-warn);color:var(--fg-warn);line-height:1.5}
+.vacio{color:var(--muted2);text-align:center;padding:1.6rem;font-size:13px}
+.item{display:flex;align-items:center;gap:10px;padding:11px 4px;border-bottom:1px solid var(--border);min-height:52px}
+.item:last-child{border-bottom:none}
+.item .cu{flex:1;min-width:0}
+button.item{width:100%;background:none;border:none;border-bottom:1px solid var(--border);color:inherit;font:inherit;text-align:left;cursor:pointer}
+button.item:hover{background:var(--hover)}
+.nom{color:var(--white);font-weight:500;line-height:1.35}
+.sku{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted2);overflow-wrap:anywhere}
+.cant{font-size:19px;font-weight:700;color:var(--white);min-width:34px;text-align:right;font-variant-numeric:tabular-nums}
+.contar{max-width:680px;margin:0 auto}
+.acciones{display:grid;grid-template-columns:1fr;gap:10px;margin-top:12px}
+.acciones .btn{padding:15px;font-size:16px}
+.velo{position:fixed;inset:0;background:rgba(0,4,20,.62);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+.hoja{background:var(--surface);border:1px solid var(--border);border-radius:20px 20px 0 0;padding:18px;width:100%;max-width:620px;max-height:92vh;overflow:auto}
+@media(min-width:700px){.velo{align-items:center}.hoja{border-radius:20px}}
+.numero{display:grid;grid-template-columns:60px 1fr 60px;gap:8px;margin:14px 0}
+.numero button{font-size:26px;padding:0;min-height:60px}
+.numero input{text-align:center;font-size:30px;font-weight:700;width:100%}
+.video{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:52vh;width:100%}
+.video video{width:100%;height:100%;object-fit:cover;display:block}
+.video .mira{position:absolute;left:8%;right:8%;top:32%;bottom:32%;border:2px solid #FFB30D;border-radius:12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+.kpi{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:12px}
+.kpi .l{font-size:12px;color:var(--muted2)}.kpi .v{font-size:1.35rem;font-weight:700;color:var(--white);margin-top:3px;white-space:nowrap}.kpi .s{font-size:12px;color:var(--muted2);margin-top:2px}
+.tabla-wrap{overflow:auto;max-height:70vh;margin-top:10px;border:1px solid var(--border);border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{position:sticky;top:0;background:var(--surface3);text-align:left;padding:8px;color:var(--muted2);font-weight:600;font-size:12px;border-bottom:1px solid var(--border);white-space:nowrap;z-index:1}
+td{padding:9px 8px;border-bottom:1px solid var(--border);color:var(--text2);vertical-align:top}
+th.n,td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+td .nom{min-width:200px}
+.mas{color:var(--fg-warn);font-weight:700}.menos{color:var(--fg-r);font-weight:700}
+.lados{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
+.lados label{display:flex;gap:7px;align-items:center;cursor:pointer;min-height:34px}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);padding:0}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--bg-ok);color:var(--fg-ok);padding:12px 18px;border-radius:12px;font-size:14px;display:none;z-index:100;border:1px solid var(--border);max-width:92vw}
+.toast.err{background:var(--bg-r);color:var(--fg-r)}
+@media(max-width:640px){.wrap{padding:.7rem}.card{padding:.9rem}}
+</style>
+</head>
+<body>
+<div class="toast" id="toast" role="status"></div>
+<div class="wrap" id="app"><div class="vacio">Cargando…</div></div>
+<div id="modal"></div>
+<script src="/vendor/lector-codigos.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+//  Conteo físico — frontend (mini-app en iframe dentro de admin.html)
+//  Backend: modulos/conteo.js (/api/conteo…). Token compartido: localStorage 'admtoken'.
+//  Vistas: lista de conteos · contar (celular, ciego) · revisar (maestro) · códigos (maestro)
+// ═══════════════════════════════════════════════════════════════════════════
+const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+const TOKEN = ls.get('admtoken') || '';
+const $ = id => document.getElementById(id);
+const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf = n => Number(n || 0).toLocaleString('es-PE');
+const money = n => 'S/ ' + Number(n || 0).toLocaleString('es-PE', { maximumFractionDigits: 0 });
+const signo = n => (n > 0 ? '+' : n < 0 ? '−' : '') + nf(Math.abs(n));
+const sinTilde = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function toast(m, err) { const t = $('toast'); t.textContent = m; t.className = 'toast' + (err ? ' err' : ''); t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', err ? 5000 : 2200); }
+async function api(url, metodo, cuerpo) {
+  let r;
+  try { r = await fetch(url, { method: metodo || 'GET', headers: { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined }); }
+  catch (e) { throw Object.assign(new Error('Sin conexión. Revisa la señal.'), { red: true }); }
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) throw Object.assign(new Error('La sesión venció. Vuelve a entrar al panel.'), { red: true });
+  if (!r.ok) throw Object.assign(new Error(d.error || 'No se pudo completar.'), { status: r.status, red: r.status >= 500, datos: d });
+  return d;
+}
+const intenta = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+
+let S = null, CAT = null, COD = null;        // sesión · catálogo vid→{sku,nombre,b} · código→[vid]
+let C = null, LOC = null, AV = null, vista = 'contados';
+let R = null, OPC = null, filtro = { loc: '', estado: 'dif', q: '' }, marcadas = new Set();
+
+// ── Modal ──
+function abrirModal(html) { $('modal').innerHTML = `<div class="velo"><div class="hoja" role="dialog" aria-modal="true">${html}</div></div>`; }
+function cerrarModal() { pararCamara(); $('modal').innerHTML = ''; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('modal').innerHTML) cerrarModal(); });
+
+// ═══ Lista de conteos ═══
+const inicio = intenta(async () => {
+  C = null; S = await api('/api/conteo');
+  const fila = c => `<div class="item"><div class="cu"><div class="nom">${esc(c.nombre)} <span class="chip ${c.estado === 'abierto' ? 'c-ok' : 'c-g'}">${c.estado === 'abierto' ? 'Abierto' : 'Cerrado'}</span></div>
+      <div class="desc">${esc(c.ubicaciones.map(u => u.nombre).join(', '))}${c.marca ? ' · solo ' + esc(c.marca) : ''} · ${c.estado === 'abierto' ? 'creado ' + esc(c.creado_en) : 'cerrado ' + esc(c.cerrado_en)}</div></div>
+    <div class="fila">${c.estado === 'abierto' ? `<button class="btn" onclick="abrirConteo(${c.id})">Contar</button>` : ''}${S.maestro ? `<button class="btn btn-sec" onclick="abrirRevision(${c.id})">Revisar</button>` : ''}</div></div>`;
+  $('app').innerHTML = `<div class="card"><div class="entre"><div><h3>Conteo físico</h3>
+      <div class="desc">${S.maestro ? 'Crea un conteo, el almacén cuenta desde el celular y aquí revisas las diferencias.' : 'Elige un conteo para empezar. Cuenta lo que ves en el estante.'}</div></div>
+      ${S.maestro ? '<div class="fila"><button class="btn btn-sec" onclick="verCodigos()">Códigos de barras</button><button class="btn" onclick="nuevoConteo()">Nuevo conteo</button></div>' : ''}</div>
+      <div style="margin-top:12px">${S.conteos.map(fila).join('') || `<div class="vacio">${S.maestro ? 'Aún no hay conteos. Prueba primero con una marca pequeña.' : 'No hay ningún conteo abierto. Pide al administrador que cree uno.'}</div>`}</div></div>`;
+});
+
+const nuevoConteo = intenta(async () => {
+  OPC = OPC || await api('/api/conteo/opciones');
+  abrirModal(`<h3>Nuevo conteo</h3>
+    <label class="desc" for="n-nom" style="display:block;margin-top:12px">Nombre</label>
+    <input id="n-nom" style="width:100%" maxlength="160" value="Inventario de cierre ${new Date().getFullYear()}">
+    <div class="desc" style="margin-top:12px">Ubicaciones que se cuentan (la consignación se valida aparte)</div>
+    <div class="lados">${OPC.ubicaciones.map(u => `<label><input type="checkbox" class="n-loc" value="${u.id}" checked> ${esc(u.nombre)}</label>`).join('')}</div>
+    <label class="desc" for="n-marca" style="display:block;margin-top:12px">Marca</label>
+    <select id="n-marca" style="width:100%"><option value="">Todas las marcas</option>${OPC.marcas.map(m => `<option>${esc(m)}</option>`).join('')}</select>
+    <div class="fila" style="margin-top:16px;justify-content:flex-end"><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button><button class="btn" onclick="crearConteo()">Crear conteo</button></div>`);
+});
+const crearConteo = intenta(async () => {
+  await api('/api/conteo', 'POST', { nombre: $('n-nom').value, marca: $('n-marca').value, ubicaciones: [...document.querySelectorAll('.n-loc:checked')].map(x => +x.value) });
+  cerrarModal(); inicio();
+});
+
+// ═══ Contar ═══
+const normCodigo = c => { const x = String(c || '').replace(/\s+/g, '').toUpperCase(); return /^\d{8,14}$/.test(x) ? (x.replace(/^0+/, '') || '0') : x; };
+async function cargarCatalogo(fresco) {
+  if (CAT && !fresco) return;
+  const d = await api('/api/conteo/catalogo' + (fresco ? '?fresco=1' : ''));
+  CAT = new Map(d.items.map(([v, sku, nombre]) => [v, { vid: v, sku, nombre, b: sinTilde(sku + ' ' + nombre) }]));
+  COD = new Map();
+  const pon = (k, v) => { if (!k) return; const a = COD.get(k) || []; if (!a.includes(v)) a.push(v); COD.set(k, a); };
+  d.codigos.forEach(([c, v]) => pon(c, v));
+  CAT.forEach(p => pon(normCodigo(p.sku), p.vid));
+}
+const abrirConteo = intenta(async id => {
+  C = S.conteos.find(c => c.id === id);
+  $('app').innerHTML = '<div class="vacio">Cargando productos…</div>';
+  await cargarCatalogo();
+  const g = Number(ls.get('conteo_loc_' + id));
+  LOC = C.ubicaciones.some(u => u.id === g) ? g : (C.ubicaciones.length === 1 ? C.ubicaciones[0].id : null);
+  vista = 'contados'; AV = null; pintarContar();
+  if (LOC) { await enviarCola(); await cargarAvance(); }
+});
+async function cargarAvance() {
+  const loc = LOC; const d = await api(`/api/conteo/${C.id}/avance?loc=${loc}`);
+  if (C && loc === LOC) { AV = d; pintarListas(); }
+}
+const elegirLoc = intenta(async id => { LOC = id; ls.set('conteo_loc_' + C.id, id); AV = null; pintarContar(); await cargarAvance(); });
+
+function pintarContar() {
+  $('app').innerHTML = `<div class="contar"><div class="card"><div class="entre"><div><h3>${esc(C.nombre)}</h3><div class="desc">${LOC ? 'Estás contando en:' : '¿Dónde vas a contar?'}</div></div><button class="btn btn-sec btn-ch" onclick="inicio()">Salir</button></div>
+      <div class="seg" style="margin-top:10px">${C.ubicaciones.map(u => `<button class="${u.id === LOC ? 'on' : ''}" onclick="elegirLoc(${u.id})">${esc(u.nombre)}</button>`).join('')}</div>
+      ${LOC ? `<div class="acciones"><button class="btn" onclick="escanear()">Escanear código</button>
+        <input id="buscar" type="search" placeholder="Buscar por SKU, nombre o código" autocomplete="off" oninput="buscar()" onkeydown="if(event.key==='Enter')enterBuscar()" aria-label="Buscar producto"></div><div id="res"></div>` : ''}</div>
+      <div id="cola"></div>${LOC ? '<div class="card" id="listas"><div class="vacio">Cargando…</div></div>' : ''}</div>`;
+  pintarCola();
+}
+function hallar(q, max) {
+  const p = sinTilde(q).split(/\s+/).filter(Boolean); if (!p.length) return [];
+  const directos = (COD.get(normCodigo(q)) || []).map(v => CAT.get(v)).filter(Boolean), out = [...directos];
+  for (const x of CAT.values()) { if (out.length >= max) break; if (p.every(t => x.b.includes(t)) && !directos.includes(x)) out.push(x); }
+  return out;
+}
+const botonProd = (p, accion) => `<button class="item" onclick="${accion}"><span class="cu"><span class="nom" style="display:block">${esc(p.nombre)}</span><span class="sku">${esc(p.sku || 'sin SKU')}</span></span></button>`;
+function buscar() {
+  const q = $('buscar').value, r = q.trim().length < 2 ? [] : hallar(q, 30);
+  $('res').innerHTML = q.trim().length < 2 ? '' : r.map(p => botonProd(p, `abrirProducto(${p.vid})`)).join('') || '<div class="vacio">Ningún producto coincide.</div>';
+}
+// Lector USB o Bluetooth: escribe el código y manda Enter
+function enterBuscar() { const q = $('buscar').value.trim(); if (!q) return; if (COD.has(normCodigo(q))) { $('buscar').value = ''; $('res').innerHTML = ''; leido(q); } else if (/^\d{8,14}$/.test(q)) { $('buscar').value = ''; $('res').innerHTML = ''; leido(q); } }
+
+function pintarListas() {
+  if (!$('listas') || !AV) return;
+  const sum = new Map(); AV.registros.forEach(r => sum.set(r.vid, (sum.get(r.vid) || 0) + r.cantidad));
+  const nom = v => CAT.get(v) || { vid: v, sku: '', nombre: 'Producto #' + v };
+  const ord = a => a.map(nom).sort((x, y) => x.nombre.localeCompare(y.nombre));
+  const tabs = [['contados', 'Contados', sum.size], ['pendientes', 'Faltan por contar', AV.pendientes.length], ['recontar', 'Contar otra vez', AV.recontar.length]];
+  let h;
+  if (vista === 'contados') h = AV.registros.slice(0, 200).map(r => { const p = nom(r.vid), t = sum.get(r.vid); return `<div class="item"><div class="cu"><div class="nom">${esc(p.nombre)}</div><div class="sku">${esc(p.sku)}</div><div class="desc">${esc(r.usuario)} · ${esc(r.hora)}${t !== r.cantidad ? ' · total ' + nf(t) : ''}</div></div><div class="cant">${nf(r.cantidad)}</div>${r.mio && AV.estado === 'abierto' ? `<button class="btn-x" onclick="borrar(${r.id})">Borrar</button>` : ''}</div>`; }).join('') || '<div class="vacio">Escanea o busca el primer producto.</div>';
+  else { const l = ord(AV[vista]); h = l.slice(0, 200).map(p => botonProd(p, `abrirProducto(${p.vid})`)).join('') + (l.length > 200 ? `<div class="vacio">y ${nf(l.length - 200)} más</div>` : '') || `<div class="vacio">${vista === 'pendientes' ? 'No falta ninguno en esta ubicación.' : 'No hay productos para contar otra vez.'}</div>`; }
+  $('listas').innerHTML = `<div class="seg">${tabs.map(([k, t, n]) => `<button class="${vista === k ? 'on' : ''}" onclick="vista='${k}';pintarListas()">${t} (${nf(n)})</button>`).join('')}</div><div style="margin-top:8px">${h}</div>`;
+}
+const borrar = intenta(async id => { await api(`/api/conteo/${C.id}/registro/${id}`, 'DELETE'); toast('Anotación borrada'); await cargarAvance(); });
+
+// ── Producto y cantidad ──
+let prodCod = '';
+function abrirProducto(vid, codigo) {
+  pararCamara(); prodCod = codigo || '';
+  const p = CAT.get(vid); if (!p) return;
+  if ($('buscar')) { $('buscar').value = ''; $('res').innerHTML = ''; }
+  const previo = AV ? AV.registros.filter(r => r.vid === vid).reduce((s, r) => s + r.cantidad, 0) : 0, ya = AV && AV.registros.some(r => r.vid === vid);
+  abrirModal(`<div class="nom" style="font-size:17px">${esc(p.nombre)}</div><div class="sku" style="margin-top:4px">${esc(p.sku || 'sin SKU')}${codigo ? ' · ' + esc(codigo) : ''}</div>
+    ${ya ? `<div class="aviso" style="margin:12px 0 0">Aquí ya se contaron ${nf(previo)}. Lo que anotes ahora se suma.</div>` : ''}
+    <form onsubmit="guardarCant(${vid});return false"><div class="numero"><button type="button" class="btn btn-sec" aria-label="Quitar uno" onclick="paso(-1)">−</button>
+    <input id="cant" type="number" inputmode="numeric" min="0" max="99999" step="1" value="1" aria-label="Cantidad contada"><button type="button" class="btn btn-sec" aria-label="Agregar uno" onclick="paso(1)">+</button></div>
+    <div class="acciones"><button class="btn" type="submit" id="b-guardar">Guardar cantidad</button><button class="btn btn-sec" type="button" onclick="cerrarModal()">Cancelar</button></div></form>`);
+  $('cant').select();
+}
+function paso(n) { $('cant').value = Math.max(0, (parseInt($('cant').value, 10) || 0) + n); }
+let vieneDeCamara = false;
+async function guardarCant(vid) {
+  const v = $('cant').value.trim(), n = Number(v);
+  if (v === '' || !Number.isInteger(n) || n < 0 || n > 99999) return toast('Escribe un número entero, 0 o más.', true);
+  if (n > 999 && !confirm2('cant')) return;
+  anotar(vid, n, prodCod); cerrarModal();
+  if (vieneDeCamara) escanear(true); // la etiqueta recién guardada no se relee hasta alejarla
+}
+// Segundo toque para cantidades raras (p. ej. el lector escribió el código en la cantidad)
+let conf = '';
+function confirm2(k) { const x = k + $('cant').value; if (conf === x) { conf = ''; return true; } conf = x; $('b-guardar').textContent = `¿Seguro que son ${nf($('cant').value)}? Toca otra vez`; return false; }
+
+// ── Cola: si no hay señal, la anotación queda en el celular y se reintenta ──
+const cola = () => { try { return JSON.parse(ls.get('conteo_cola') || '[]'); } catch (e) { return []; } };
+let enviando = null;
+function anotar(vid, cantidad, codigo) {
+  const uid = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  ls.set('conteo_cola', JSON.stringify([...cola(), { uid, conteo: C.id, loc_id: LOC, vid, cantidad, codigo: codigo || '', t: Date.now(), u: S.usuario }]));
+  if (!cola().some(x => x.uid === uid)) return toast('Este navegador no deja guardar datos. Sal del modo privado y vuelve a intentar.', true);
+  enviarCola(true);
+}
+async function enviarCola(avisar) {
+  if (enviando) { await enviando; if (!cola().some(x => x.u === S.usuario)) return; }
+  enviando = (async () => {
+    let n = 0;
+    for (const x of cola().filter(x => x.u === S.usuario)) {
+      try { await api(`/api/conteo/${x.conteo}/registro`, 'POST', { uid: x.uid, loc_id: x.loc_id, vid: x.vid, cantidad: x.cantidad, codigo: x.codigo, demora: (Date.now() - x.t) / 1000 }); n++; }
+      catch (e) { if (e.red) break; toast(e.message, true); const p = CAT && CAT.get(x.vid); rechazos.push(`${p ? p.sku + ' ' + p.nombre : x.vid} (${x.cantidad}): ${e.message}`); }
+      ls.set('conteo_cola', JSON.stringify(cola().filter(y => y.uid !== x.uid)));
+    }
+    return n;
+  })();
+  const n = await enviando.finally(() => { enviando = null; });
+  pintarCola();
+  if (n && avisar) { toast('Guardado'); }
+  if (n && C && LOC && !R) await cargarAvance().catch(() => {});
+}
+const rechazos = [];
+function pintarCola() {
+  const q = cola().filter(x => S && x.u === S.usuario), d = $('cola'); if (!d) return;
+  d.innerHTML = (q.length ? `<div class="aviso">${q.length === 1 ? '1 anotación guardada en este celular, sin enviar' : q.length + ' anotaciones guardadas en este celular, sin enviar'}. No cierres la sesión. <button class="btn btn-ch" onclick="enviarCola(true)">Enviar ahora</button></div>` : '')
+    + (rechazos.length ? `<div class="aviso">No se aceptaron estas anotaciones:<br>${rechazos.map(esc).join('<br>')}</div>` : '');
+}
+setInterval(() => { if (S && cola().some(x => x.u === S.usuario)) enviarCola(true); }, 15000);
+window.addEventListener('online', () => { if (S) enviarCola(true); });
+
+// ── Cámara ──
+let flujo = null, lector = null, turno = 0, ultimo = { c: '', t: 0 }, sumar1 = ls.get('conteo_sumar1') === '1';
+async function crearLector() {
+  if (lector) return lector;
+  const quiero = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code', 'data_matrix'];
+  // Lector del navegador si lo tiene (Android); si no (iPhone), el que viene con el portal
+  if ('BarcodeDetector' in window) { try { const f = await window.BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13') && f.includes('code_128')) return lector = new window.BarcodeDetector({ formats: quiero.filter(x => f.includes(x)) }); } catch (e) {} }
+  BarcodeDetectionAPI.prepareZXingModule({ overrides: { locateFile: (p, pre) => p.endsWith('.wasm') ? '/vendor/zxing_reader.wasm' : pre + p } });
+  return lector = new BarcodeDetectionAPI.BarcodeDetector({ formats: quiero });
+}
+function pararCamara() { turno++; if (flujo) { flujo.getTracks().forEach(t => t.stop()); flujo = null; } }
+async function escanear(seguir) {
+  pararCamara(); vieneDeCamara = true; if (seguir) ultimo.t = Date.now(); else ultimo = { c: "", t: 0 }; const mio = turno;
+  abrirModal(`<div class="entre"><h3>Apunta al código de barras</h3><button class="btn btn-sec btn-ch" onclick="vieneDeCamara=false;cerrarModal()">Cerrar</button></div>
+    <div class="video" style="margin-top:10px"><video id="vid" playsinline muted autoplay></video><div class="mira"></div></div>
+    <div class="lados"><label><input type="checkbox" ${sumar1 ? 'checked' : ''} onchange="sumar1=this.checked;ls.set('conteo_sumar1',sumar1?'1':'0')"> Sumar 1 por cada lectura</label><button class="btn btn-sec btn-ch" id="luz" style="display:none">Linterna</button></div>
+    <div class="desc" id="leido" style="min-height:40px;margin-top:6px">Con "Sumar 1" cada lectura cuenta una unidad. Sin eso, escaneas una vez y escribes cuántas hay.</div>`);
+  try {
+    if (!navigator.mediaDevices) throw Object.assign(new Error(), { name: 'SinCamara' });
+    const f = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    if (mio !== turno) return f.getTracks().forEach(t => t.stop());
+    flujo = f; const v = $('vid'); v.srcObject = f; await v.play();
+    const pista = f.getVideoTracks()[0], cap = pista.getCapabilities ? pista.getCapabilities() : {};
+    if (cap.torch) { let on = false; $('luz').style.display = ''; $('luz').onclick = () => pista.applyConstraints({ advanced: [{ torch: on = !on }] }).catch(() => {}); }
+    const L = await crearLector();
+    let previo = '', fallos = 0;
+    while (mio === turno) {
+      try {
+        const r = v.readyState >= 2 ? await L.detect(v) : []; fallos = 0;
+        if (mio !== turno) return;
+        const c = r[0] && r[0].rawValue;
+        // Dos lecturas iguales seguidas: evita códigos mal leídos
+        if (c && c === previo) { previo = ''; if (alLeer(c)) return; } else previo = c || '';
+        // Al sumar 1, hay que alejar el código para que la misma etiqueta no se cuente dos veces
+        if (c && c === ultimo.c) ultimo.t = Date.now();
+      } catch (e) { if (++fallos > 20) throw e; }
+      await new Promise(r => setTimeout(r, 90));
+    }
+  } catch (e) {
+    if (mio !== turno) return;
+    const m = e.name === 'NotAllowedError' ? 'La cámara está bloqueada. Dale permiso a este sitio en los ajustes del navegador.' : /NotFound|SinCamara/.test(e.name) ? 'Este equipo no tiene cámara disponible.' : 'No se pudo abrir el lector.';
+    pararCamara(); if ($('leido')) $('leido').innerHTML = `<span class="chip c-r">Sin cámara</span> ${m} Puedes buscar por SKU o nombre.`;
+  }
+}
+function pitido(ok) {
+  try { const A = pitido.a = pitido.a || new (window.AudioContext || window.webkitAudioContext)(), o = A.createOscillator(), g = A.createGain(); o.frequency.value = ok ? 1250 : 330; g.gain.value = .12; o.connect(g); g.connect(A.destination); o.start(); o.stop(A.currentTime + (ok ? .09 : .25)); } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate(ok ? 60 : [80, 60, 80]);
+}
+function alLeer(c) { // true = dejar de leer
+  if (c === ultimo.c && Date.now() - ultimo.t < 1200) return false;
+  ultimo = { c, t: Date.now() };
+  const v = COD.get(normCodigo(c)) || [];
+  pitido(v.length > 0);
+  if (sumar1 && v.length === 1) { const p = CAT.get(v[0]); anotar(v[0], 1, c); $('leido').innerHTML = `<span class="chip c-ok">+1</span> ${esc(p.nombre)}<br>Aleja y vuelve a acercar para sumar otra.`; return false; }
+  leido(c, true); return true;
+}
+function leido(c, camara) {
+  vieneDeCamara = !!camara;
+  const v = (COD.get(normCodigo(c)) || []).filter(x => CAT.has(x));
+  if (v.length === 1) return abrirProducto(v[0], c);
+  pararCamara();
+  if (v.length > 1) return abrirModal(`<h3>Este código lo usan ${v.length} productos</h3><div class="desc">Elige el que tienes en la mano.</div><div style="margin:10px 0">${v.map(x => botonProd(CAT.get(x), `abrirProducto(${x},codPend)`)).join('')}</div><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button>`, codPend = c);
+  codPend = c;
+  abrirModal(`<h3>Código nuevo</h3><div class="desc">Todavía no sabemos de qué producto es <b class="sku">${esc(c)}</b>. Búscalo una vez y quedará guardado para siempre.</div>
+    <input id="vq" type="search" placeholder="SKU o nombre del producto" autocomplete="off" style="width:100%;margin-top:12px" oninput="$('vr').innerHTML=this.value.trim().length<2?'':hallar(this.value,25).map(p=>botonProd(p,'vincular('+p.vid+')')).join('')||'<div class=vacio>Ningún producto coincide. Sepáralo y avisa al administrador.</div>'">
+    <div id="vr" style="margin:8px 0"></div><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button>`);
+  $('vq').focus();
+}
+let codPend = '';
+const vincular = intenta(async vid => {
+  const c = codPend, d = await api('/api/conteo/codigos', 'POST', { codigo: c, vid });
+  const a = COD.get(d.codigo) || []; if (!a.includes(vid)) a.push(vid); COD.set(d.codigo, a);
+  abrirProducto(vid, c);
+});
+
+// ═══ Revisar (maestro) ═══
+const EST = { cuadra: ['Cuadra', 'c-ok'], falta: ['Falta', 'c-r'], sobra: ['Sobra', 'c-w'], sin_contar: ['Sin contar', 'c-g'], recontar: ['Por recontar', 'c-v'] };
+const abrirRevision = intenta(async id => {
+  $('app').innerHTML = '<div class="vacio">Comparando con el sistema…</div>'; marcadas.clear(); filtro = { loc: '', estado: 'dif', q: '' };
+  OPC = OPC || await api('/api/conteo/opciones');
+  await recargar(id);
+});
+async function recargar(id) { id = id || R.conteo.id; R = await api(`/api/conteo/${id}/revision`); pintarRevision(); }
+const kpi = (l, v, s) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+function salirRevision() { R = null; inicio(); }
+function pintarRevision() {
+  const c = R.conteo, r = R.resumen, ab = c.estado === 'abierto';
+  $('app').innerHTML = `<div class="rev"><div class="card"><div class="entre"><div><h3>${esc(c.nombre)} <span class="chip ${ab ? 'c-ok' : 'c-g'}">${ab ? 'Abierto' : 'Cerrado'}</span></h3><div class="desc">${c.marca ? 'Solo ' + esc(c.marca) + ' · ' : ''}La diferencia compara lo contado con el stock del sistema en el momento de contar.</div></div>
+    <div class="fila"><button class="btn btn-sec btn-ch" onclick="salirRevision()">Volver</button><button class="btn btn-sec btn-ch" onclick="recargarT()">Actualizar</button><button class="btn btn-sec btn-ch" onclick="excel()">Excel</button>
+    ${ab ? '<button class="btn btn-ch" onclick="cerrarConteo()">Cerrar conteo</button>' : '<button class="btn btn-sec btn-ch" onclick="reabrir()">Reabrir</button>'}</div></div>
+    <div class="kpis">${kpi('Contados', nf(r.contados) + ' de ' + nf(r.productos), nf(r.sin_contar) + ' sin contar')}${kpi('Exactitud', r.exactitud == null ? '—' : r.exactitud + '%', nf(r.cuadra) + ' productos cuadran')}${kpi('Falta', money(r.falta_valor), nf(r.falta_und) + ' und. en ' + nf(r.falta_sku) + ' productos')}${kpi('Sobra', money(r.sobra_valor), nf(r.sobra_und) + ' und. en ' + nf(r.sobra_sku) + ' productos')}${kpi('Por decidir', nf(r.por_decidir), 'diferencias')}</div>
+    <div class="tabla-wrap"><table><thead><tr><th>Ubicación</th><th class="n">Contados</th><th class="n">Sin contar</th><th class="n">Por recontar</th><th class="n">Exactitud</th><th class="n">Falta</th><th class="n">Sobra</th><th></th></tr></thead><tbody>${R.ubicaciones.map(u => `<tr><td class="nom">${esc(u.nombre)}</td><td class="n">${nf(u.contados)} de ${nf(u.productos)}</td><td class="n">${nf(u.sin_contar)}</td><td class="n">${nf(u.recontar)}</td><td class="n">${u.exactitud == null ? '—' : u.exactitud + '%'}</td><td class="n">${money(u.falta_valor)}</td><td class="n">${money(u.sobra_valor)}</td><td class="n">${ab && u.sin_contar ? `<button class="btn btn-sec btn-ch" onclick="aCero(${u.id})">Lo no contado no está</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card"><h3>Productos</h3><div class="fila" style="margin-top:10px"><select id="f-est" aria-label="Estado" onchange="filtro.estado=this.value;pintarFilas()">${[['dif', 'Todas las diferencias'], ['decidir', 'Por decidir'], ['falta', 'Falta'], ['sobra', 'Sobra'], ['traslado', 'Posible traslado'], ['sin_contar', 'Sin contar'], ['recontar', 'Por recontar'], ['cuadra', 'Cuadra'], ['', 'Todos']].map(([v, t]) => `<option value="${v}" ${v === filtro.estado ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <select aria-label="Ubicación" onchange="filtro.loc=this.value;pintarFilas()"><option value="">Todas las ubicaciones</option>${R.ubicaciones.map(u => `<option value="${u.id}" ${String(u.id) === filtro.loc ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select>
+      <input type="search" placeholder="SKU o nombre" value="${esc(filtro.q)}" oninput="filtro.q=this.value;pintarFilas()" style="flex:1;min-width:150px" aria-label="Buscar">${ab ? '<button class="btn btn-sec btn-ch" id="b-rec" onclick="recontar()">Pedir reconteo</button>' : ''}</div><div id="filas"></div></div>
+    <div class="card"><h3>Consignación</h3><div class="desc">No se cuenta. Confirma con cada cliente que tiene lo que dice el sistema.</div><div style="margin-top:8px">${R.consignacion.map(u => `<div class="item"><div class="cu"><div class="nom">${esc(u.nombre)} ${u.estado ? `<span class="chip ${u.estado === 'validada' ? 'c-ok' : 'c-r'}">${u.estado === 'validada' ? 'Validada' : 'Con diferencia'}</span>` : '<span class="chip c-g">Pendiente</span>'}</div><div class="desc">${nf(u.unidades)} und. · ${nf(u.skus)} productos${u.validado_en ? ' · ' + esc(u.validado_en) : ''}${u.nota ? ' · ' + esc(u.nota) : ''}${ab && u.estado && u.unidades !== u.unidades_validadas ? ' · <b>cambió desde que se validó (eran ' + nf(u.unidades_validadas) + ')</b>' : ''}</div></div><button class="btn btn-sec btn-ch" onclick="verConsig(${u.loc_id})">${ab ? 'Validar' : 'Ver'}</button></div>`).join('') || '<div class="vacio">No hay mercadería en consignación.</div>'}</div></div>
+    <button class="btn-x" onclick="eliminar()">Eliminar este conteo</button></div>`;
+  pintarFilas();
+}
+const recargarT = intenta(() => recargar());
+function filasVista() {
+  const q = sinTilde(filtro.q).split(/\s+/).filter(Boolean), e = filtro.estado;
+  return R.filas.filter(f => (!filtro.loc || String(f.loc_id) === filtro.loc) && (!e || (e === 'dif' ? f.dif : e === 'decidir' ? f.dif && !f.decision : e === 'traslado' ? f.traslado : f.estado === e))
+    && (!q.length || q.every(t => sinTilde(f.sku + ' ' + f.producto).includes(t))));
+}
+const kf = f => f.loc_id + ':' + f.vid;
+function pintarFilas() {
+  const fs = filasVista(), ab = R.conteo.estado === 'abierto', max = 300;
+  const senal = f => [f.movido && '<span class="chip c-w">Hubo movimiento al contar</span>', f.traslado && `<span class="chip c-v">Posible traslado: ${nf(f.traslado)}</span>`, f.kit && '<span class="chip c-v">Pieza de kit</span>', f.reservado && f.dif ? `<span class="chip c-g">${nf(f.reservado)} reservadas</span>` : '', f.decision_vencida && '<span class="chip c-w">Cambió: decide otra vez</span>'].filter(Boolean).join(' ');
+  $('filas').innerHTML = !fs.length ? '<div class="vacio">Nada con este filtro.</div>' : `<div class="tabla-wrap"><table><thead><tr>${ab ? `<th><input type="checkbox" aria-label="Marcar todos" onchange="marcarTodo(this.checked)"></th>` : ''}<th>Producto</th><th>Ubicación</th><th>Estado</th><th class="n">Sistema</th><th class="n">Contado</th><th class="n">Diferencia</th><th class="n">Valor</th><th></th></tr></thead><tbody>${fs.slice(0, max).map(f => `<tr>${ab ? `<td>${f.contado != null ? `<input type="checkbox" aria-label="Marcar ${esc(f.sku)}" ${marcadas.has(kf(f)) ? 'checked' : ''} onchange="this.checked?marcadas.add('${kf(f)}'):marcadas.delete('${kf(f)}');botonRec()">` : ''}</td>` : ''}
+    <td><div class="nom">${esc(f.producto)}</div><div class="sku">${esc(f.sku)}</div><div style="margin-top:4px">${senal(f)}</div></td><td>${esc(f.ubicacion)}</td><td><span class="chip ${EST[f.estado][1]}">${EST[f.estado][0]}</span></td><td class="n">${nf(f.sistema)}</td><td class="n">${f.contado == null ? '—' : nf(f.contado)}${f.contado_antes != null ? `<div class="desc">antes ${nf(f.contado_antes)}</div>` : ''}</td>
+    <td class="n ${f.dif > 0 ? 'mas' : f.dif < 0 ? 'menos' : ''}">${f.dif == null ? '—' : signo(f.dif)}</td><td class="n">${f.dif ? (f.costo ? money(Math.abs(f.valor)) : 'sin costo') : '—'}</td>
+    <td class="n">${f.dif ? `${f.decision ? `<div class="desc" style="margin-bottom:4px">${f.decision === 'ajustar' ? 'Ajustar · ' + esc(f.motivo) : 'No ajustar'}</div>` : ''}${ab ? `<button class="btn ${f.decision ? 'btn-sec' : ''} btn-ch" onclick="decidir('${kf(f)}')">${f.decision ? 'Cambiar' : 'Decidir'}</button>` : ''}` : ''}</td></tr>`).join('')}</tbody></table></div>${fs.length > max ? `<div class="desc" style="margin-top:6px">Se muestran ${max} de ${nf(fs.length)}. El Excel trae todos.</div>` : ''}`;
+  botonRec();
+}
+function marcarTodo(si) { marcadas.clear(); if (si) filasVista().filter(f => f.contado != null).forEach(f => marcadas.add(kf(f))); pintarFilas(); const t = document.querySelector('#filas th input'); if (t) t.checked = si; }
+function botonRec() { const b = $('b-rec'); if (b) { b.disabled = !marcadas.size; b.textContent = marcadas.size ? `Pedir reconteo (${marcadas.size})` : 'Pedir reconteo'; } }
+const recontar = intenta(async () => {
+  const d = await api(`/api/conteo/${R.conteo.id}/recontar`, 'POST', { lineas: [...marcadas].map(k => { const [loc_id, vid] = k.split(':').map(Number); return { loc_id, vid }; }) });
+  marcadas.clear(); toast(d.n === 1 ? '1 producto por recontar' : d.n + ' productos por recontar'); await recargar();
+});
+function decidir(k) {
+  const f = R.filas.find(x => kf(x) === k), op = f.empresas.length > 1 || !f.company_id;
+  abrirModal(`<div class="nom" style="font-size:16px">${esc(f.producto)}</div><div class="sku">${esc(f.sku)}</div>
+    <div class="desc" style="margin-top:8px">${esc(f.ubicacion)}: el sistema decía ${nf(f.sistema)} y se contaron ${nf(f.contado)}. <b>${f.dif < 0 ? 'Faltan ' : 'Sobran '}${nf(Math.abs(f.dif))}.</b>${f.traslado ? ' En otra ubicación pasa lo contrario: revisa si fue un traslado sin registrar.' : ''}</div>
+    <label class="desc" for="d-mot" style="display:block;margin-top:12px">Motivo</label><select id="d-mot" style="width:100%"><option value="">Elegir…</option>${OPC.motivos.map(m => `<option ${m === (f.motivo || (f.traslado ? 'Traslado no registrado' : f.kit && f.dif > 0 ? 'Pieza de kit' : '')) ? 'selected' : ''}>${m}</option>`).join('')}</select>
+    <label class="desc" for="d-emp" style="display:block;margin-top:12px">Empresa dueña${op ? (f.empresas.length > 1 ? ' (hay lotes de las dos: elige)' : ' (sin lotes: elige)') : ''}</label><select id="d-emp" style="width:100%"><option value="">Elegir…</option>${Object.entries(OPC.empresas).map(([i, n]) => `<option value="${i}" ${Number(i) === f.company_id ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+    <label class="desc" for="d-nota" style="display:block;margin-top:12px">Nota</label><input id="d-nota" style="width:100%" maxlength="300" value="${esc(f.nota)}">
+    <div class="acciones"><button class="btn" onclick="guardarDec('${k}','ajustar')">Aprobar ajuste de ${signo(f.dif)}</button><button class="btn btn-sec" onclick="guardarDec('${k}','no_ajustar')">No ajustar</button><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button></div>`);
+}
+const guardarDec = intenta(async (k, decision) => {
+  const f = R.filas.find(x => kf(x) === k);
+  await api(`/api/conteo/${R.conteo.id}/linea`, 'PUT', { loc_id: f.loc_id, vid: f.vid, dif: f.dif, decision, motivo: $('d-mot').value, company_id: $('d-emp').value, nota: $('d-nota').value });
+  cerrarModal(); await recargar();
+});
+function preguntar(t, d, boton, fn, extra) { abrirModal(`<h3>${t}</h3><div class="desc" style="margin:8px 0 0">${d}</div>${extra || ''}<div class="fila" style="margin-top:16px;justify-content:flex-end"><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button><button class="btn" id="b-si">${boton}</button></div>`); $('b-si').onclick = intenta(fn); }
+function aCero(id) {
+  const u = R.ubicaciones.find(x => x.id === id);
+  const vids = R.filas.filter(f => f.loc_id === id && f.estado === 'sin_contar').map(f => f.vid);
+  preguntar('Lo no contado no está', `Se anotará 0 en ${nf(vids.length)} productos de ${esc(u.nombre)} que nadie contó, y saldrán como faltantes. Hazlo solo cuando el almacén haya terminado esa ubicación.`, 'Anotar 0', async () => { await api(`/api/conteo/${R.conteo.id}/sin-contar-a-cero`, 'POST', { loc_id: id, vids }); cerrarModal(); await recargar(); });
+}
+const cerrarConteo = intenta(async forzar => {
+  try { await api(`/api/conteo/${R.conteo.id}/cerrar`, 'POST', { forzar: forzar === true }); }
+  catch (e) { if (!e.datos || !e.datos.pendientes) throw e; return preguntar('¿Cerrar así?', esc(e.message) + ' Al cerrar, nadie podrá seguir contando y el resultado queda fijo.', 'Cerrar igual', () => cerrarConteo(true)); }
+  cerrarModal(); toast('Conteo cerrado'); await recargar();
+});
+function reabrir() { preguntar('Reabrir conteo', 'Se podrá volver a contar. Lo que nadie contó se comparará con el stock de hoy.', 'Reabrir', async () => { await api(`/api/conteo/${R.conteo.id}/reabrir`, 'POST', {}); cerrarModal(); await recargar(); }); }
+function eliminar() { preguntar('Eliminar conteo', 'Se borran todas sus anotaciones y decisiones. No se puede deshacer. Escribe ELIMINAR para confirmar.', 'Eliminar', async () => { if ($('e-txt').value.trim() !== 'ELIMINAR') return toast('Escribe ELIMINAR para confirmar.', true); await api(`/api/conteo/${R.conteo.id}?confirmar=ELIMINAR`, 'DELETE'); cerrarModal(); salirRevision(); }, '<input id="e-txt" style="width:100%;margin-top:10px" aria-label="Escribe ELIMINAR">'); }
+const verConsig = intenta(async loc => {
+  const u = await api(`/api/conteo/${R.conteo.id}/consignacion/${loc}`), ab = R.conteo.estado === 'abierto';
+  abrirModal(`<h3>${esc(u.nombre)}</h3><div class="desc">${nf(u.unidades)} und. · ${nf(u.skus)} productos en el sistema</div><div class="tabla-wrap" style="max-height:38vh"><table><thead><tr><th>Producto</th><th class="n">Cantidad</th></tr></thead><tbody>${u.items.map(i => `<tr><td><div class="nom">${esc(i.producto)}</div><div class="sku">${esc(i.sku)}</div></td><td class="n">${nf(i.cantidad)}</td></tr>`).join('')}</tbody></table></div>
+    ${ab ? `<label class="desc" for="c-nota" style="display:block;margin-top:12px">Nota (qué no coincide, quién confirmó)</label><input id="c-nota" style="width:100%" maxlength="500" value="${esc(u.nota)}"><div class="acciones"><button class="btn" onclick="guardarConsig(${loc},'validada')">Coincide: validar</button><button class="btn btn-sec" onclick="guardarConsig(${loc},'diferencia')">Hay diferencia</button>${u.estado ? `<button class="btn btn-sec" onclick="guardarConsig(${loc},'')">Volver a pendiente</button>` : ''}` : '<div class="acciones">'}<button class="btn btn-sec" onclick="cerrarModal()">Cerrar</button></div>`);
+});
+const guardarConsig = intenta(async (loc, estado) => { await api(`/api/conteo/${R.conteo.id}/consignacion/${loc}`, 'PUT', { estado, nota: $('c-nota').value }); cerrarModal(); await recargar(); });
+const excel = intenta(async () => {
+  toast('Preparando el Excel…');
+  const r = await fetch(`/api/conteo/${R.conteo.id}/excel`, { headers: { 'Authorization': 'Bearer ' + TOKEN } });
+  if (!r.ok) throw new Error('No se pudo generar el Excel.');
+  const a = document.createElement('a'), url = URL.createObjectURL(await r.blob());
+  a.href = url; a.download = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'conteo-fisico.xlsx'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+});
+
+// ═══ Códigos de barras (maestro) ═══
+let CODS = [];
+const verCodigos = intenta(async () => {
+  CODS = await api('/api/conteo/codigos');
+  $('app').innerHTML = `<div class="card"><div class="entre"><div><h3>Códigos de barras</h3><div class="desc">Se guardan solos la primera vez que el almacén escanea una etiqueta nueva. También puedes pegarlos desde Excel.</div></div><div class="fila"><button class="btn btn-sec btn-ch" onclick="inicio()">Volver</button><button class="btn btn-sec btn-ch" onclick="copiarCods()">Copiar lista</button></div></div>
+    <label class="desc" for="peg" style="display:block;margin-top:12px">Pega dos columnas: SKU y código de barras</label><textarea id="peg" rows="4" style="width:100%"></textarea><div class="fila" style="margin-top:8px"><button class="btn btn-ch" onclick="pegar()">Guardar códigos</button></div><div id="peg-r" class="desc" style="margin-top:8px"></div></div>
+    <div class="card"><div class="entre"><h3>${nf(CODS.length)} guardados</h3><input type="search" placeholder="SKU, nombre o código" oninput="pintarCods(this.value)" aria-label="Buscar código"></div><div id="cods"></div></div>`;
+  pintarCods('');
+});
+function pintarCods(q) {
+  const t = sinTilde(q), l = CODS.filter(c => !t || sinTilde(c.codigo + ' ' + c.sku + ' ' + c.producto).includes(t));
+  $('cods').innerHTML = l.slice(0, 200).map(c => `<div class="item"><div class="cu"><div class="nom">${esc(c.producto)}</div><div class="sku">${esc(c.sku)} · ${esc(c.codigo)}</div></div><button class="btn-x" onclick="quitarCod(${CODS.indexOf(c)})">Quitar</button></div>`).join('') + (l.length > 200 ? `<div class="vacio">y ${nf(l.length - 200)} más</div>` : '') || '<div class="vacio">Aún no hay códigos.</div>';
+}
+const quitarCod = intenta(async i => { const c = CODS[i]; await api(`/api/conteo/codigos?codigo=${encodeURIComponent(c.clave)}&vid=${c.vid}`, 'DELETE'); CAT = null; toast('Código quitado'); verCodigos(); });
+const copiarCods = intenta(async () => { await navigator.clipboard.writeText('SKU\tCódigo\tProducto\n' + CODS.map(c => [c.sku, c.codigo, c.producto].join('\t')).join('\n')); toast('Lista copiada'); });
+const pegar = intenta(async () => {
+  const d = await api('/api/conteo/codigos/pegar', 'POST', { texto: $('peg').value }); CAT = null;
+  await verCodigos(); $('peg-r').innerHTML = `${nf(d.guardados)} guardados.${d.n_errores ? ` ${nf(d.n_errores)} con problema:<br>${d.errores.map(esc).join('<br>')}` : ''}`;
+});
+
+inicio();
+</script>
+</body>
+</html>

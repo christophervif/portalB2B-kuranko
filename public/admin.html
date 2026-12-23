@@ -282,7 +282,7 @@ tr:hover td{background:var(--hover)}
       <button class="tab" onclick="tab('clientes_bi',this)">Clientes BI</button>
       <button class="tab" data-modulos="cuentas_cobrar" onclick="tab('cuentas_cobrar',this)">Cuentas por cobrar</button>
       <button class="tab" data-modulos="saldo_favor" onclick="tab('saldo_favor',this)">Créditos</button>
-      <button class="tab" onclick="tab('inventario',this)">Inventario</button>
+      <button class="tab" data-modulos="inventario,conteo" onclick="tab('inventario',this)">Inventario</button>
       <button class="tab" data-modulos="inventario" onclick="tab('promociones',this)">Promociones</button>
       <button class="tab" onclick="tab('restock',this)">Restock</button>
       <button class="tab" onclick="tab('facturacion',this)">Facturación</button>
@@ -463,9 +463,15 @@ tr:hover td{background:var(--hover)}
     </div>
 
     <div id="tab-inventario" class="panel">
+      <div class="subtabs">
+        <button class="subtab active" id="inv-t-resumen" data-modulo="inventario" onclick="invSub('resumen')">Resumen</button>
+        <button class="subtab" id="inv-t-conteo" data-modulo="conteo" onclick="invSub('conteo')">Conteo físico</button>
+      </div>
       <div class="card" style="padding:0;overflow:hidden">
         <iframe id="inv-frame" title="Inventario"
-          style="width:100%;height:calc(100vh - 150px);min-height:560px;border:0;display:block"></iframe>
+          style="width:100%;height:calc(100vh - 200px);min-height:560px;border:0;display:block"></iframe>
+        <iframe id="conteo-frame" title="Conteo físico" allow="camera"
+          style="width:100%;height:calc(100vh - 200px);min-height:560px;border:0;display:none"></iframe>
       </div>
     </div>
 
@@ -942,9 +948,10 @@ function cargarDatosTab(id){
     if(fr&&!fr.src){fr.src='/precio-importado.html?v='+Date.now();}
   }
   else if(id==='inventario'){
-    // Inventario (foto del stock hoy) en iframe (public/inventario.html); comparte token/origen.
-    const fr=document.getElementById('inv-frame');
-    if(fr&&!fr.src){fr.src='/inventario.html?v='+Date.now();}
+    // Sub-pestañas: Resumen (public/inventario.html) y Conteo físico (public/conteo.html).
+    let sub='resumen';
+    try{sub=localStorage.getItem('inv_sub')||'resumen';}catch(e){}
+    invSub(sub);
   }
   else if(id==='promociones'){
     // Promociones recomendadas en iframe (public/promociones.html); comparte token/origen.
@@ -963,6 +970,18 @@ function cargarDatosTab(id){
   }
 }
 
+// Inventario: Resumen / Conteo físico, cada uno en su iframe y con su permiso. Carga perezosa.
+function invSub(sub){
+  const puede=k=>ES_MAESTRO||MIS_MODULOS.includes(k==='conteo'?'conteo':'inventario');
+  if(!puede(sub))sub=sub==='conteo'?'resumen':'conteo';
+  [['resumen','inv-frame','/inventario.html'],['conteo','conteo-frame','/conteo.html']].forEach(([k,id,url])=>{
+    const fr=document.getElementById(id);
+    document.getElementById('inv-t-'+k).classList.toggle('active',k===sub);
+    fr.style.display=k===sub?'block':'none';
+    if(k===sub&&!fr.src)fr.src=url+'?v='+Date.now();
+  });
+  try{localStorage.setItem('inv_sub',sub);}catch(e){}
+}
 // Gestión de clientes → public/clientes-gestion.html (iframe) + modulos/clientes-gestion.js
 
 // ══════════════ RECEPCIÓN DE MERCADERÍA ══════════════

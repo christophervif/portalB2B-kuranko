@@ -148,10 +148,13 @@ const nuevoConteo = intenta(async () => {
     <div class="lados">${OPC.ubicaciones.map(u => `<label><input type="checkbox" class="n-loc" value="${u.id}" checked> ${esc(u.nombre)}</label>`).join('')}</div>
     <label class="desc" for="n-marca" style="display:block;margin-top:12px">Marca</label>
     <select id="n-marca" style="width:100%"><option value="">Todas las marcas</option>${OPC.marcas.map(m => `<option>${esc(m)}</option>`).join('')}</select>
-    <div class="fila" style="margin-top:16px;justify-content:flex-end"><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button><button class="btn" onclick="crearConteo()">Crear conteo</button></div>`);
+    <div class="fila" style="margin-top:16px;justify-content:flex-end"><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button><button class="btn" id="n-crear" onclick="crearConteo()">Crear conteo</button></div>`);
 });
 const crearConteo = intenta(async () => {
-  await api('/api/conteo', 'POST', { nombre: $('n-nom').value, marca: $('n-marca').value, ubicaciones: [...document.querySelectorAll('.n-loc:checked')].map(x => +x.value) });
+  const b = $('n-crear'); if (b.disabled) return;
+  b.disabled = true; b.textContent = 'Creando…'; // un doble clic no crea dos
+  try { await api('/api/conteo', 'POST', { nombre: $('n-nom').value, marca: $('n-marca').value, ubicaciones: [...document.querySelectorAll('.n-loc:checked')].map(x => +x.value) }); }
+  catch (e) { b.disabled = false; b.textContent = 'Crear conteo'; throw e; }
   cerrarModal(); inicio();
 });
 

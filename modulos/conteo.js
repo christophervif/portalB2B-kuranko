@@ -243,14 +243,20 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
       motivos: MOTIVOS, empresas: EMPRESAS_BI });
   }));
 
+  const recientes = new Map(); // pedidos repetidos (doble clic): mismo usuario y mismos datos en 10 s = un solo conteo
   app.post('/api/conteo', authAdmin, soloMaestro, ruta(async (req, res) => {
     const nombre = txt(req.body.nombre, 160), pedidas = new Set((Array.isArray(req.body.ubicaciones) ? req.body.ubicaciones : []).map(Number));
     if (!nombre) throw falla(400, 'Ponle un nombre al conteo.');
     const ubic = (await ubicacionesERP()).filter(u => pedidas.has(u.id) && u.clase !== 'consignacion').map(u => ({ id: u.id, nombre: u.nombre }));
     if (!ubic.length) throw falla(400, 'Elige al menos una ubicación.');
-    const [r] = await portalPool.query('INSERT INTO conteos (nombre, ubicaciones, marca, creado_por, creado_en) VALUES (?,?,?,?,NOW())',
-      [nombre, JSON.stringify(ubic), txt(req.body.marca, 120), quien(req)]);
-    res.json({ ok: true, id: r.insertId });
+    const marca = txt(req.body.marca, 120), k = JSON.stringify([quien(req), nombre, marca, ubic.map(u => u.id)]);
+    if (!recientes.has(k)) {
+      recientes.set(k, portalPool.query('INSERT INTO conteos (nombre, ubicaciones, marca, creado_por, creado_en) VALUES (?,?,?,?,NOW())',
+        [nombre, JSON.stringify(ubic), marca, quien(req)]).then(([r]) => r.insertId));
+      setTimeout(() => recientes.delete(k), 10000).unref();
+    }
+    try { res.json({ ok: true, id: await recientes.get(k) }); }
+    catch (e) { recientes.delete(k); throw e; }
   }));
 
   // ── Catálogo con los códigos leídos del ERP (sin stock ni costos) ────────

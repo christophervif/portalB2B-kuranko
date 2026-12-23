@@ -58,6 +58,39 @@ button.item:hover{background:var(--hover)}
 .sku{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted2);overflow-wrap:anywhere}
 .cant{font-size:19px;font-weight:700;color:var(--white);min-width:34px;text-align:right;font-variant-numeric:tabular-nums}
 .contar{max-width:680px;margin:0 auto}
+/* Contar: pantalla completa en celular, buscador fijo arriba */
+.barra{position:sticky;top:0;z-index:20;background:var(--bg);padding:8px 0 6px;margin-bottom:4px}
+.linea{display:flex;gap:8px;align-items:center}
+.lugar{flex:1;min-width:0;background:none;border:none;color:var(--white);font:inherit;font-size:16px;font-weight:700;text-align:left;cursor:pointer;padding:8px 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lugar span{color:var(--muted2);font-weight:500;font-size:13px}
+.avance{font-size:13px;color:var(--muted2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pista{height:4px;border-radius:3px;background:var(--surface3);overflow:hidden;margin:2px 0 8px}.pista div{height:100%;background:var(--accent)}
+.caja{position:relative;flex:1;min-width:0}.caja input{width:100%;padding-right:44px;height:48px}
+.caja input::-webkit-search-cancel-button{display:none}
+.caja button{position:absolute;right:2px;top:2px;width:44px;height:44px;background:none;border:none;color:var(--muted2);font-size:22px;cursor:pointer}
+.bot-esc{height:48px;padding:0 14px;flex:none}
+.tira{display:flex;gap:6px;overflow-x:auto;margin-top:8px;padding-bottom:2px;scrollbar-width:none}.tira::-webkit-scrollbar{display:none}
+.tira button{flex:none;min-height:36px;padding:0 12px;border-radius:18px;border:1px solid var(--border);background:var(--surface);color:var(--text2);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.tira button.on{background:var(--accent);color:var(--accent-text);border-color:var(--accent)}
+.tabs{display:flex;gap:18px;border-bottom:1px solid var(--border);margin-top:6px}
+.tabs button{background:none;border:none;border-bottom:3px solid transparent;color:var(--muted2);font:inherit;font-size:14px;font-weight:600;padding:9px 0;cursor:pointer}
+.tabs button.on{color:var(--white);border-color:var(--accent)}
+.lista .item{padding:11px 2px}.lista .nom{font-size:15px}.lista .nom mark{background:none;color:var(--accent);font-weight:700}
+[data-theme="light"] .lista .nom mark{color:var(--fg-warn)}
+.hecho{font-weight:700;color:var(--fg-ok);font-size:17px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.foto{flex:none;width:46px;height:46px;border-radius:9px;background:#fff;border:1px solid var(--border);object-fit:contain;display:block}
+.foto.no{background:var(--surface3)}
+.foto.gr{width:84px;height:84px;border-radius:12px;cursor:zoom-in}
+.visor{position:fixed;inset:0;z-index:60;background:rgba(0,4,20,.86);display:flex;align-items:center;justify-content:center;padding:16px}
+.visor img{max-width:100%;max-height:90vh;background:#fff;border-radius:14px}
+.sep{font-size:12.5px;color:var(--muted2);padding:14px 2px 4px}
+.vista{font-size:40px;font-weight:700;text-align:center;color:var(--white);min-height:58px;line-height:58px;font-variant-numeric:tabular-nums}
+.vista.no{color:var(--muted)}
+.teclas{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:6px 0 10px;touch-action:manipulation}
+.teclas button{min-height:52px;font-size:23px;font-weight:600;border-radius:12px;border:1px solid var(--border);background:var(--surface3);color:var(--white);cursor:pointer;font-family:inherit}
+.teclas button:active{background:var(--hover)}
+.codlin{display:flex;align-items:center;gap:8px;margin-top:10px;min-height:44px}
+.codlin .btn{flex:1}
 .acciones{display:grid;grid-template-columns:1fr;gap:10px;margin-top:12px}
 .acciones .btn{padding:15px;font-size:16px}
 .velo{position:fixed;inset:0;background:rgba(0,4,20,.62);display:flex;align-items:flex-end;justify-content:center;z-index:50}
@@ -129,7 +162,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('modal')
 
 // ═══ Lista de conteos ═══
 const inicio = intenta(async () => {
-  C = null; S = await api('/api/conteo');
+  C = null; pantallaCompleta(false); S = await api('/api/conteo');
   const fila = c => `<div class="item"><div class="cu"><div class="nom">${esc(c.nombre)} <span class="chip ${c.estado === 'abierto' ? 'c-ok' : 'c-g'}">${c.estado === 'abierto' ? 'Abierto' : 'Cerrado'}</span></div>
       <div class="desc">${esc(c.ubicaciones.map(u => u.nombre).join(', '))}${c.marca ? ' · solo ' + esc(c.marca) : ''} · ${c.estado === 'abierto' ? 'creado ' + esc(c.creado_en) : 'cerrado ' + esc(c.cerrado_en)}</div></div>
     <div class="fila">${c.estado === 'abierto' ? `<button class="btn" onclick="abrirConteo(${c.id})">Contar</button>` : ''}${S.maestro ? `<button class="btn btn-sec" onclick="abrirRevision(${c.id})">Revisar</button>` : ''}</div></div>`;
@@ -163,96 +196,258 @@ const normCodigo = c => { const x = String(c || '').replace(/\s+/g, '').toUpperC
 async function cargarCatalogo(fresco) {
   if (CAT && !fresco) return;
   const d = await api('/api/conteo/catalogo' + (fresco ? '?fresco=1' : ''));
-  CAT = new Map(d.items.map(([v, sku, nombre]) => [v, { vid: v, sku, nombre, b: sinTilde(sku + ' ' + nombre) }]));
+  CAT = new Map(d.items.map(([v, sku, nombre, img, gen]) => [v, { vid: v, sku, nombre, img, gen, b: sinTilde(sku + ' ' + nombre), comp: normalizar(sku + ' ' + nombre).replace(/ /g, '') }])); VOC = null;
   COD = new Map();
   const pon = (k, v) => { if (!k) return; const a = COD.get(k) || []; if (!a.includes(v)) a.push(v); COD.set(k, a); };
   d.codigos.forEach(([c, v]) => pon(c, v));
   CAT.forEach(p => pon(normCodigo(p.sku), p.vid));
 }
 const abrirConteo = intenta(async id => {
-  C = S.conteos.find(c => c.id === id);
+  C = S.conteos.find(c => c.id === id); pantallaCompleta(true);
   $('app').innerHTML = '<div class="vacio">Cargando productos…</div>';
   await cargarCatalogo();
   const g = Number(ls.get('conteo_loc_' + id));
   LOC = C.ubicaciones.some(u => u.id === g) ? g : (C.ubicaciones.length === 1 ? C.ubicaciones[0].id : null);
-  vista = 'contados'; AV = null; pintarContar();
+  vista = 'pendientes'; Q = ''; MARCA = ''; AV = null; pintarContar();
   if (LOC) { await enviarCola(); await cargarAvance(); }
 });
 async function cargarAvance() {
   const loc = LOC; const d = await api(`/api/conteo/${C.id}/avance?loc=${loc}`);
-  if (C && loc === LOC) { AV = d; pintarListas(); }
+  if (C && loc === LOC) { AV = d; CAPT = new Map(); d.codigos.forEach(([c, v]) => { const k = normCodigo(c), a = CAPT.get(k) || []; a.push(v); CAPT.set(k, a); }); pintarListas(); }
 }
-const elegirLoc = intenta(async id => { LOC = id; ls.set('conteo_loc_' + C.id, id); AV = null; pintarContar(); await cargarAvance(); });
+const elegirLoc = intenta(async id => { LOC = id; ls.set('conteo_loc_' + C.id, id); AV = null; MARCA = ''; Q = ''; vista = 'pendientes'; cerrarModal(); pintarContar(); await cargarAvance(); });
 
+let Q = '', MARCA = '', CAPT = new Map();   // búsqueda · marca elegida · códigos escaneados en este conteo
+const marcaDe = p => (p.nombre || '').trim().split(/\s+/)[0] || '—';
+// En celular el conteo ocupa toda la pantalla (tapa el encabezado y las pestañas del panel)
+function pantallaCompleta(si) {
+  try {
+    const f = window.frameElement; if (!f) return;
+    const d = window.parent.document.documentElement;
+    if (si && window.parent.innerWidth <= 820) { if (f._antes == null) f._antes = f.getAttribute('style') || ''; Object.assign(f.style, { position: 'fixed', inset: '0', width: '100%', height: '100dvh', minHeight: '0', zIndex: 9999 }); d.style.overflow = 'hidden'; }
+    else if (f._antes != null) { const v = f.style.display; f.setAttribute('style', f._antes); f.style.display = v; f._antes = null; d.style.overflow = ''; }
+  } catch (e) {}
+}
+function elegirLugar() {
+  abrirModal(`<h3>¿Dónde vas a contar?</h3><div style="margin:8px 0">${C.ubicaciones.map(u => `<button class="item" onclick="elegirLoc(${u.id})"><span class="cu nom">${esc(u.nombre)}</span>${u.id === LOC ? '<span class="chip c-ok">Aquí</span>' : ''}</button>`).join('')}</div>${LOC ? '<button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button>' : ''}`);
+}
 function pintarContar() {
-  $('app').innerHTML = `<div class="contar"><div class="card"><div class="entre"><div><h3>${esc(C.nombre)}</h3><div class="desc">${LOC ? 'Estás contando en:' : '¿Dónde vas a contar?'}</div></div><button class="btn btn-sec btn-ch" onclick="inicio()">Salir</button></div>
-      <div class="seg" style="margin-top:10px">${C.ubicaciones.map(u => `<button class="${u.id === LOC ? 'on' : ''}" onclick="elegirLoc(${u.id})">${esc(u.nombre)}</button>`).join('')}</div>
-      ${LOC ? `<div class="acciones"><button class="btn" onclick="escanear()">Escanear código</button>
-        <input id="buscar" type="search" placeholder="Buscar por SKU, nombre o código" autocomplete="off" oninput="buscar()" onkeydown="if(event.key==='Enter')enterBuscar()" aria-label="Buscar producto"></div><div id="res"></div>` : ''}</div>
-      <div id="cola"></div>${LOC ? '<div class="card" id="listas"><div class="vacio">Cargando…</div></div>' : ''}</div>`;
+  const u = C.ubicaciones.find(x => x.id === LOC);
+  if (!u) {
+    $('app').innerHTML = `<div class="contar card"><div class="entre"><div><h3>${esc(C.nombre)}</h3><div class="desc">¿Dónde vas a contar?</div></div><button class="btn btn-sec btn-ch" onclick="inicio()">Salir</button></div>
+      <div style="margin-top:8px">${C.ubicaciones.map(x => `<button class="item" onclick="elegirLoc(${x.id})"><span class="cu nom">${esc(x.nombre)}</span></button>`).join('')}</div></div>`;
+    return;
+  }
+  $('app').innerHTML = `<div class="contar"><div class="barra">
+      <div class="linea"><button class="lugar" onclick="elegirLugar()" aria-label="Cambiar de ubicación">${esc(u.nombre)} <span>Cambiar</span></button><span class="avance" id="avance"></span><button class="btn btn-sec btn-ch" onclick="inicio()">Salir</button></div>
+      <div class="pista"><div id="pista" style="width:0"></div></div>
+      <div class="linea"><div class="caja"><input id="buscar" name="q-prod" type="search" placeholder="SKU o producto" aria-label="Buscar SKU o producto" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" oninput="Q=this.value;pintarListas()" onkeydown="if(event.key==='Enter')enterBuscar()"><button id="limpia" aria-label="Borrar búsqueda" style="display:none" onclick="limpiarQ()">×</button></div>
+        <button class="btn btn-sec bot-esc" onclick="escanear()">Escanear</button></div>
+      <div class="tira" id="marcas"></div><div class="tabs" id="tabs"></div></div>
+    <div id="cola"></div><div class="lista" id="listas"><div class="vacio">Cargando…</div></div></div>`;
   pintarCola();
 }
+function limpiarQ() { Q = ''; $('buscar').value = ''; pintarListas(); $('buscar').focus(); }
 // Productos de un código leído: por el código escrito en el nombre o la descripción, o por el SKU.
 // Si no es un código numérico, se busca tal cual dentro del nombre.
 function porCodigo(c) {
-  const v = (COD.get(normCodigo(c)) || []).filter(x => CAT.has(x)), t = sinTilde(c).trim();
+  const v = [...new Set([...(COD.get(normCodigo(c)) || []), ...(CAPT.get(normCodigo(c)) || [])])].filter(x => CAT.has(x)), t = sinTilde(c).trim();
   if (v.length || t.length < 5) return v;
   const re = new RegExp('(^|[^a-z0-9])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])');
   return [...CAT.values()].filter(p => re.test(p.b)).map(p => p.vid);
 }
-function hallar(q, max) {
-  const p = sinTilde(q).split(/\s+/).filter(Boolean); if (!p.length) return [];
-  const directos = (COD.get(normCodigo(q)) || []).map(v => CAT.get(v)).filter(Boolean), out = [...directos];
-  for (const x of CAT.values()) { if (out.length >= max) break; if (p.every(t => x.b.includes(t)) && !directos.includes(x)) out.push(x); }
-  return out;
+// ── Búsqueda con tolerancia a errores: mismas reglas que el Cotizador (modulos/cotizador.js:
+//    normalizar, tokens, distancia, puntajePalabra). Corre en el celular para que sea inmediata y
+//    funcione sin señal. Compara contra las palabras distintas del catálogo, no producto por producto.
+const normalizar = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+function tokens(t) {
+  const base = normalizar(t).split(' ').filter(Boolean), extra = [];
+  base.forEach(w => { const p = w.match(/[a-z]+|[0-9]+/g) || []; if (p.length > 1) p.forEach(x => { if (x.length > 1) extra.push(x); }); });
+  for (let i = 0; i + 1 < base.length; i++) if (base[i].length === 1 && base[i + 1].length === 1 && /[a-z]/.test(base[i] + base[i + 1])) extra.push(base[i] + base[i + 1]);
+  return [...new Set(base.concat(extra))];
 }
-const botonProd = (p, accion) => `<button class="item" onclick="${accion}"><span class="cu"><span class="nom" style="display:block">${esc(p.nombre)}</span><span class="sku">${esc(p.sku || 'sin SKU')}</span></span></button>`;
-function buscar() {
-  const q = $('buscar').value, r = q.trim().length < 2 ? [] : hallar(q, 30);
-  $('res').innerHTML = q.trim().length < 2 ? '' : r.map(p => botonProd(p, `abrirProducto(${p.vid})`)).join('') || '<div class="vacio">Ningún producto coincide.</div>';
+function distancia(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev2 = null, prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let min = i;
+    for (let j = 1; j <= b.length; j++) {
+      let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (prev2 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, prev2[j - 2] + 1);
+      cur[j] = v; if (v < min) min = v;
+    }
+    if (min > max) return max + 1;
+    prev2 = prev; prev = cur;
+  }
+  return prev[b.length];
 }
-// Lector USB o Bluetooth: escribe el código y manda Enter
-function enterBuscar() { const q = $('buscar').value.trim(); if (!q) return; if (COD.has(normCodigo(q))) { $('buscar').value = ''; $('res').innerHTML = ''; leido(q); } else if (/^\d{8,14}$/.test(q)) { $('buscar').value = ''; $('res').innerHTML = ''; leido(q); } }
+const tolerancia = n => n <= 3 ? 0 : n <= 5 ? 1 : 2;
+function puntajePalabra(q, w) {
+  if (w === q) return 1;
+  if (q.length === 1) return 0;
+  if (w.startsWith(q)) return .9;
+  if (q.length >= 3 && w.includes(q)) return .75;
+  const tol = tolerancia(q.length); if (!tol) return 0;
+  const d = Math.min(distancia(q, w, tol), w.length > q.length ? distancia(q, w.slice(0, q.length), tol) : tol + 1);
+  return d <= tol ? .85 - d * .15 : 0;
+}
+let VOC = null; // palabra → productos que la tienen
+function vocabulario() {
+  if (VOC) return VOC; VOC = new Map();
+  CAT.forEach(p => tokens(p.sku + ' ' + p.nombre).forEach(w => { const a = VOC.get(w); if (a) a.push(p.vid); else VOC.set(w, [p.vid]); }));
+  return VOC;
+}
+// Devuelve { lista, modo }: '' tal cual · 'parecido' con errores corregidos · 'aprox' faltó alguna palabra
+function hallar(q) {
+  const partes = sinTilde(q).split(/\s+/).filter(Boolean), comp = normalizar(q).replace(/ /g, ''); if (!partes.length) return { lista: [], modo: '' };
+  const directos = porCodigo(q).map(v => CAT.get(v));
+  const exactos = [...CAT.values()].filter(x => partes.every(t => x.b.includes(t)) || (comp.length >= 3 && x.comp.includes(comp)));
+  if (directos.length || exactos.length) return { lista: [...new Set([...directos, ...exactos])], modo: '' };
+  const base = normalizar(q).split(' ').filter(Boolean); if (!base.length) return { lista: [], modo: '' };
+  const total = new Map();
+  base.forEach(t => {
+    const mejor = new Map();
+    vocabulario().forEach((vids, w) => { const s = puntajePalabra(t, w); if (s >= .5) vids.forEach(v => { if (s > (mejor.get(v) || 0)) mejor.set(v, s); }); });
+    if (t.length >= 4) CAT.forEach(p => { if ((mejor.get(p.vid) || 0) < .7 && p.comp.includes(t)) mejor.set(p.vid, .7); });
+    mejor.forEach((s, v) => { const x = total.get(v) || { n: 0, s: 0 }; x.n++; x.s += s; total.set(v, x); });
+  });
+  const arma = min => [...total].filter(([, x]) => x.n >= min).sort((a, b) => b[1].n - a[1].n || b[1].s - a[1].s || CAT.get(a[0]).nombre.localeCompare(CAT.get(b[0]).nombre)).map(([v]) => CAT.get(v));
+  const l = arma(base.length); if (l.length) return { lista: l, modo: 'parecido' };
+  // Se tolera una palabra que no calce si se escribieron 3 o más
+  return { lista: base.length >= 3 ? arma(base.length - 1).slice(0, 30) : [], modo: 'aprox' };
+}
 
+// ── Foto: primero la miniatura de WordPress (pesa poco); si no existe, la original ──
+const mini = u => /\/wp-content\/uploads\//.test(u) ? u.replace(/(-\d+x\d+)?(\.(?:jpe?g|png|webp))$/i, '-100x100$2') : u;
+function sinFoto(i) { const o = i.dataset.o; if (o && i.getAttribute('src') !== o) { i.dataset.o = ''; i.src = o; } else { const d = document.createElement('span'); d.className = i.className + ' no'; i.replaceWith(d); } }
+const foto = (p, gr) => p.img ? `<img class="foto${gr ? ' gr' : ''}" loading="lazy" decoding="async" alt="" src="${esc(gr ? p.img : mini(p.img))}" data-o="${esc(p.img)}" onerror="sinFoto(this)"${gr ? ` onclick="verFoto(${p.vid})"` : ''}>` : gr ? '' : '<span class="foto no"></span>';
+function verFoto(vid) { const p = CAT.get(vid), d = document.createElement('div'); d.className = 'visor'; d.onclick = () => d.remove(); d.innerHTML = `<img src="${esc(p.img)}" alt="${esc(p.nombre)}">`; document.body.appendChild(d); }
+const botonProd = (p, accion) => `<button class="item" onclick="${accion}">${foto(p)}<span class="cu"><span class="nom" style="display:block">${esc(p.nombre)}</span><span class="sku">${esc(p.sku || 'sin SKU')}</span></span></button>`;
+// Lector USB o Bluetooth: escribe el código y manda Enter. En el celular, Enter solo baja el teclado.
+function enterBuscar() {
+  const q = $('buscar').value.trim();
+  if (q && (COD.has(normCodigo(q)) || CAPT.has(normCodigo(q)) || /^\d{8,14}$/.test(q))) { Q = ''; $('buscar').value = ''; pintarListas(); leido(q); } else $('buscar').blur();
+}
+// Anotaciones que siguen en el celular: se muestran como contadas mientras se envían
+const enCola = () => cola().filter(x => x.u === S.usuario && C && x.conteo === C.id && x.loc_id === LOC);
+function registrosVista() { return [...enCola().reverse().map(x => ({ id: 0, vid: x.vid, cantidad: x.cantidad, codigo: x.codigo, usuario: S.usuario, hora: 'enviando' })), ...AV.registros]; }
+function resaltar(t, partes) {
+  let h = esc(t); if (!partes.length || sinTilde(t).length !== t.length) return h;
+  const b = sinTilde(t), m = new Array(t.length).fill(false);
+  partes.forEach(p => { for (let i = b.indexOf(p); i >= 0; i = b.indexOf(p, i + 1)) m.fill(true, i, i + p.length); });
+  h = ''; let on = false;
+  for (let i = 0; i < t.length; i++) { if (m[i] !== on) { h += m[i] ? '<mark>' : '</mark>'; on = m[i]; } h += esc(t[i]); }
+  return h + (on ? '</mark>' : '');
+}
 function pintarListas() {
   if (!$('listas') || !AV) return;
-  const sum = new Map(); AV.registros.forEach(r => sum.set(r.vid, (sum.get(r.vid) || 0) + r.cantidad));
-  const nom = v => CAT.get(v) || { vid: v, sku: '', nombre: 'Producto #' + v };
-  const ord = a => a.map(nom).sort((x, y) => x.nombre.localeCompare(y.nombre));
-  const tabs = [['contados', 'Contados', sum.size], ['pendientes', 'Faltan por contar', AV.pendientes.length], ['recontar', 'Contar otra vez', AV.recontar.length]];
-  let h;
-  if (vista === 'contados') h = AV.registros.slice(0, 200).map(r => { const p = nom(r.vid), t = sum.get(r.vid); return `<div class="item"><div class="cu"><div class="nom">${esc(p.nombre)}</div><div class="sku">${esc(p.sku)}</div><div class="desc">${esc(r.usuario)} · ${esc(r.hora)}${t !== r.cantidad ? ' · total ' + nf(t) : ''}</div></div><div class="cant">${nf(r.cantidad)}</div>${r.mio && AV.estado === 'abierto' ? `<button class="btn-x" onclick="borrar(${r.id})">Borrar</button>` : ''}</div>`; }).join('') || '<div class="vacio">Escanea o busca el primer producto.</div>';
-  else { const l = ord(AV[vista]); h = l.slice(0, 200).map(p => botonProd(p, `abrirProducto(${p.vid})`)).join('') + (l.length > 200 ? `<div class="vacio">y ${nf(l.length - 200)} más</div>` : '') || `<div class="vacio">${vista === 'pendientes' ? 'No falta ninguno en esta ubicación.' : 'No hay productos para contar otra vez.'}</div>`; }
-  $('listas').innerHTML = `<div class="seg">${tabs.map(([k, t, n]) => `<button class="${vista === k ? 'on' : ''}" onclick="vista='${k}';pintarListas()">${t} (${nf(n)})</button>`).join('')}</div><div style="margin-top:8px">${h}</div>`;
+  const regs = registrosVista(), sum = new Map(); regs.forEach(r => sum.set(r.vid, (sum.get(r.vid) || 0) + r.cantidad));
+  const conCod = new Set(regs.filter(r => r.codigo).map(r => r.vid));
+  const nom = v => CAT.get(v) || { vid: v, sku: '', nombre: 'Producto #' + v, b: '' };
+  const pend = new Set(AV.pendientes.filter(v => !sum.has(v))), rec = AV.recontar.filter(v => !enCola().some(x => x.vid === v));
+  const total = sum.size + pend.size + rec.length;
+  $('avance').textContent = `${nf(sum.size)} de ${nf(total)}`; $('pista').style.width = (total ? sum.size / total * 100 : 0) + '%';
+  $('limpia').style.display = Q ? '' : 'none';
+  const partes = sinTilde(Q).split(/\s+/).filter(Boolean), buscando = sinTilde(Q).trim().length >= 2;
+  const cta = new Map(); [...pend, ...rec, ...sum.keys()].forEach(v => { const m = marcaDe(nom(v)); cta.set(m, (cta.get(m) || 0) + (sum.has(v) ? 0 : 1)); });
+  if (MARCA && !cta.has(MARCA)) MARCA = '';
+  const tira = $('marcas'), x0 = tira.scrollLeft;
+  tira.innerHTML = cta.size > 1 ? `<button class="${MARCA ? '' : 'on'}" onclick="MARCA='';arriba()">Todas</button>` + [...cta].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([m, n]) => `<button class="${m === MARCA ? 'on' : ''}" data-m="${esc(m)}" onclick="MARCA=this.dataset.m;arriba()">${esc(m)} ${nf(n)}</button>`).join('') : '';
+  tira.scrollLeft = x0;
+  const corto = n => MARCA && n.startsWith(MARCA + ' - ') ? n.slice(MARCA.length + 3) : n; // con la marca elegida, no se repite
+  const ok = p => !MARCA || marcaDe(p) === MARCA;
+  const fila = p => `<button class="item" onclick="abrirProducto(${p.vid})">${foto(p)}<span class="cu"><span class="nom" style="display:block">${resaltar(corto(p.nombre), buscando ? partes : [])}</span><span class="sku">${esc(p.sku || 'sin SKU')}</span></span>${sum.has(p.vid) ? `<span class="hecho" aria-label="Contado">✓ ${nf(sum.get(p.vid))}</span>` : ''}</button>`;
+  const tope = (l, n) => l.slice(0, n).map(fila).join('') + (l.length > n ? `<div class="vacio">y ${nf(l.length - n)} más. Escribe algo más para acotar.</div>` : '');
+  const orden = l => l.sort((a, b) => a.nombre.localeCompare(b.nombre));
+  $('tabs').style.display = buscando ? 'none' : '';
+  if (buscando) {
+    // Primero lo que el sistema espera en esta ubicación y falta contar; luego lo contado; al final el resto
+    const { lista, modo } = hallar(Q), l = lista.filter(ok), ord = modo ? x => x : orden, falta = new Set([...pend, ...rec]);
+    const a = ord(l.filter(p => falta.has(p.vid))), h = ord(l.filter(p => sum.has(p.vid) && !falta.has(p.vid))), o = ord(l.filter(p => !falta.has(p.vid) && !sum.has(p.vid)));
+    $('listas').innerHTML = (l.length && modo ? `<div class="sep">${modo === 'aprox' ? 'Ninguno tiene todas esas palabras. Los más parecidos:' : 'No está escrito así. Quizás buscas:'}</div>` : '') + (a.length ? tope(a, 60) : '') + (h.length ? '<div class="sep">Ya contados</div>' + tope(h, 40) : '') + (o.length ? '<div class="sep">Otros productos (el sistema no los tiene aquí)</div>' + tope(o, 40) : '') || '<div class="vacio">Ningún producto coincide.</div>';
+    return;
+  }
+  if (vista === 'recontar' && !rec.length) vista = 'pendientes';
+  $('tabs').innerHTML = [['pendientes', 'Por contar', pend.size], ['contados', 'Contados', sum.size], ...(rec.length ? [['recontar', 'Contar otra vez', rec.length]] : [])].map(([k, t, n]) => `<button class="${vista === k ? 'on' : ''}" onclick="vista='${k}';arriba()">${t} ${nf(n)}</button>`).join('');
+  if (vista !== 'contados') { $('listas').innerHTML = tope(orden((vista === 'pendientes' ? [...pend] : rec).map(nom).filter(ok)), 150) || '<div class="vacio">No falta ninguno. Si encuentras algo más en el estante, búscalo y cuéntalo.</div>'; return; }
+  $('listas').innerHTML = regs.filter(r => ok(nom(r.vid))).slice(0, 200).map(r => { const p = nom(r.vid), t = sum.get(r.vid), ed = r.id && AV.estado === 'abierto';
+    return `<div class="item">${foto(p)}<div class="cu"><div class="nom">${esc(corto(p.nombre))}</div><div class="sku">${esc(p.sku)}${r.codigo ? ' · ' + esc(r.codigo) : ''}</div><div class="desc">${esc(r.usuario)} · ${esc(r.hora)}${t !== r.cantidad ? ' · total ' + nf(t) : ''}</div>
+      <div class="fila">${ed && (r.codigo || !conCod.has(r.vid)) ? `<button class="btn-x" style="padding-left:0" onclick="codigoDe(${r.id})">${r.codigo ? 'Cambiar código' : 'Agregar código'}</button>` : ''}${ed && r.mio ? `<button class="btn-x" onclick="borrar(${r.id})">Borrar</button>` : ''}</div></div><div class="cant">${nf(r.cantidad)}</div></div>`; }).join('') || '<div class="vacio">Todavía no hay nada contado aquí.</div>';
 }
+function arriba() { pintarListas(); window.scrollTo(0, 0); }
 const borrar = intenta(async id => { await api(`/api/conteo/${C.id}/registro/${id}`, 'DELETE'); toast('Anotación borrada'); await cargarAvance(); });
 
-// ── Producto y cantidad ──
-let prodCod = '';
+// ── Producto y cantidad (teclado propio: el del celular tapa la pantalla) ──
+let prodCod = '', PROD = 0, CANT = '', conf = '', vieneDeCamara = false;
+const codigoPrevio = vid => { for (const [k, v] of CAPT) if (v.includes(vid)) return k; const x = enCola().find(y => y.vid === vid && y.codigo); return x ? x.codigo : ''; };
 function abrirProducto(vid, codigo) {
-  pararCamara(); prodCod = codigo || '';
+  pararCamara(); if (document.activeElement) document.activeElement.blur();
+  if (!codigo) vieneDeCamara = false;
   const p = CAT.get(vid); if (!p) return;
-  if ($('buscar')) { $('buscar').value = ''; $('res').innerHTML = ''; }
-  const previo = AV ? AV.registros.filter(r => r.vid === vid).reduce((s, r) => s + r.cantidad, 0) : 0, ya = AV && AV.registros.some(r => r.vid === vid);
-  abrirModal(`<div class="nom" style="font-size:17px">${esc(p.nombre)}</div><div class="sku" style="margin-top:4px">${esc(p.sku || 'sin SKU')}${codigo ? ' · ' + esc(codigo) : ''}</div>
-    ${ya ? `<div class="aviso" style="margin:12px 0 0">Aquí ya se contaron ${nf(previo)}. Lo que anotes ahora se suma.</div>` : ''}
-    <form onsubmit="guardarCant(${vid});return false"><div class="numero"><button type="button" class="btn btn-sec" aria-label="Quitar uno" onclick="paso(-1)">−</button>
-    <input id="cant" type="number" inputmode="numeric" min="0" max="99999" step="1" value="1" aria-label="Cantidad contada"><button type="button" class="btn btn-sec" aria-label="Agregar uno" onclick="paso(1)">+</button></div>
-    <div class="acciones"><button class="btn" type="submit" id="b-guardar">Guardar cantidad</button><button class="btn btn-sec" type="button" onclick="cerrarModal()">Cancelar</button></div></form>`);
-  $('cant').select();
+  prodCod = codigo || ''; PROD = vid; CANT = ''; conf = '';
+  const mios = AV ? registrosVista().filter(r => r.vid === vid) : [], previo = mios.reduce((s, r) => s + r.cantidad, 0);
+  abrirModal(`<div class="linea" style="align-items:flex-start;gap:12px">${foto(p, true)}<div style="flex:1;min-width:0"><div class="nom" style="font-size:16px">${esc(p.nombre)}</div><div class="sku">${esc(p.sku || 'sin SKU')}</div>${p.img && p.gen ? '<div class="desc">Foto general, no de esta variante</div>' : ''}</div></div>
+    ${mios.length ? `<div class="aviso" style="margin:10px 0 0;padding:8px 10px">Aquí ya se contaron ${nf(previo)}. Lo que anotes ahora se suma.</div>` : ''}
+    <div id="codzona"></div>
+    <div id="tecl"><div class="vista no" id="cant" aria-live="polite">0</div>
+    <div class="teclas">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button onclick="tecla('${n}')">${n}</button>`).join('')}<button onclick="tecla('C')" aria-label="Borrar todo" style="font-size:16px">Borrar</button><button onclick="tecla('0')">0</button><button onclick="tecla('<')" aria-label="Borrar un número">⌫</button></div>
+    <div class="linea"><button class="btn btn-sec" style="min-height:52px" onclick="vieneDeCamara=false;cerrarModal()">Cancelar</button><button class="btn" style="flex:1;min-height:52px;font-size:16px" id="b-guardar" onclick="guardarCant()" disabled>Guardar</button></div></div>`);
+  pintarCod();
 }
-function paso(n) { $('cant').value = Math.max(0, (parseInt($('cant').value, 10) || 0) + n); }
-let vieneDeCamara = false;
-async function guardarCant(vid) {
-  const v = $('cant').value.trim(), n = Number(v);
-  if (v === '' || !Number.isInteger(n) || n < 0 || n > 99999) return toast('Escribe un número entero, 0 o más.', true);
-  if (n > 999 && !confirm2('cant')) return;
-  anotar(vid, n, prodCod); cerrarModal();
-  if (vieneDeCamara) escanear(true); // la etiqueta recién guardada no se relee hasta alejarla
+function pintarCod() {
+  const z = $('codzona'); if (!z) return;
+  const ya = prodCod ? '' : codigoPrevio(PROD);
+  z.innerHTML = prodCod ? `<div class="codlin"><span class="chip c-ok">Código</span><span class="sku" style="flex:1">${esc(prodCod)}</span><button class="btn-x" onclick="prodCod='';pintarCod()">Quitar</button></div>`
+    : ya ? `<div class="codlin"><span class="chip c-ok">Ya tiene código</span><span class="sku" style="flex:1">${esc(ya)}</span></div>`
+    : '<div class="codlin"><button class="btn btn-sec" onclick="capturarCod()">Escanear su código de barras (opcional)</button></div>';
 }
-// Segundo toque para cantidades raras (p. ej. el lector escribió el código en la cantidad)
-let conf = '';
-function confirm2(k) { const x = k + $('cant').value; if (conf === x) { conf = ''; return true; } conf = x; $('b-guardar').textContent = `¿Seguro que son ${nf($('cant').value)}? Toca otra vez`; return false; }
+const otroConCodigo = (c, vid) => porCodigo(c).filter(v => v !== vid).map(v => CAT.get(v))[0];
+function ponerCod(c) {
+  const o = otroConCodigo(c, PROD); prodCod = c; pitido(!o); pintarCod();
+  if (o) toast(`Ojo: ese código ya está en ${o.sku || o.nombre}. Revisa que sea la etiqueta correcta.`, true);
+}
+// Cámara dentro de la misma hoja: no se pierde la cantidad escrita
+function capturarCod() {
+  $('codzona').innerHTML = `${htmlVideo()}<div class="linea" style="margin-top:6px"><div class="desc" id="leido" style="flex:1">Apunta a las barras de la etiqueta.</div><button class="btn btn-sec btn-ch" id="luz" style="display:none">Linterna</button><button class="btn btn-sec btn-ch" onclick="pararCamara();$('tecl').style.display='';pintarCod()">Cancelar</button></div>`;
+  $('tecl').style.display = 'none'; ultimo = { c: '', t: 0 };
+  camara(c => { pararCamara(); $('tecl').style.display = ''; ponerCod(c); return true; }, true);
+}
+// Código de algo ya contado
+function codigoDe(id) {
+  const g = AV.registros.find(x => x.id === id), p = CAT.get(g.vid) || {};
+  abrirModal(`<h3>Código de barras</h3><div class="desc">${esc(p.nombre)}</div><div style="margin-top:10px">${htmlVideo()}</div><div class="linea" style="margin-top:6px"><div class="desc" id="leido" style="flex:1">Apunta a las barras de la etiqueta.</div><button class="btn btn-sec btn-ch" id="luz" style="display:none">Linterna</button></div>
+    <div class="acciones">${g.codigo ? '<button class="btn btn-sec" id="b-quita">Quitar el código</button>' : ''}<button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button></div>`);
+  const pon = intenta(async c => { cerrarModal(); await api(`/api/conteo/${C.id}/registro/${id}/codigo`, 'PUT', { codigo: c }); const o = c && otroConCodigo(c, g.vid); toast(o ? `Guardado, pero ese código también está en ${o.sku || o.nombre}.` : c ? 'Código guardado' : 'Código quitado', !!o); await cargarAvance(); });
+  if ($('b-quita')) $('b-quita').onclick = () => pon('');
+  ultimo = { c: '', t: 0 }; camara(c => { pitido(true); pon(c); return true; }, true);
+}
+function tecla(k) {
+  if (!$('cant')) return; conf = '';
+  if (k === 'C') CANT = ''; else if (k === '<') CANT = CANT.slice(0, -1); else if (CANT.length < 5) CANT = String(Number(CANT + k));
+  $('cant').textContent = CANT || '0'; $('cant').classList.toggle('no', !CANT);
+  $('b-guardar').disabled = !CANT; $('b-guardar').textContent = CANT ? (CANT === '0' ? 'Guardar: no hay ninguno' : 'Guardar ' + nf(CANT)) : 'Guardar';
+}
+function refrescaCant() { const x = CANT; CANT = ''; if (x) tecla(x); else tecla('C'); }
+function guardarCant() {
+  if (!CANT || !$('cant')) return;
+  const n = Number(CANT);
+  if (n > 999 && conf !== CANT) { conf = CANT; $('b-guardar').textContent = `¿Seguro que son ${nf(n)}? Toca otra vez`; return; }
+  const cam = vieneDeCamara; anotar(PROD, n, prodCod); cerrarModal();
+  if (cam) escanear(true); // la etiqueta recién guardada no se relee hasta alejarla
+}
+// Teclado físico, y lector USB/Bluetooth: una ráfaga de teclas con Enter es un código, no una cantidad
+let raf = '', rafT = 0, rafCant = '';
+document.addEventListener('keydown', e => {
+  if (!$('cant') || $('tecl').style.display === 'none' || e.ctrlKey || e.metaKey) return;
+  const t = Date.now();
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (raf.length >= 6 && t - rafT < 120) { CANT = rafCant; refrescaCant(); ponerCod(raf); } else guardarCant();
+    raf = ''; return;
+  }
+  if (e.key.length === 1) { if (t - rafT > 60) { raf = ''; rafCant = CANT; } raf += e.key; rafT = t; }
+  if (/^\d$/.test(e.key)) tecla(e.key); else if (e.key === 'Backspace') tecla('<');
+});
 
 // ── Cola: si no hay señal, la anotación queda en el celular y se reintenta ──
 const cola = () => { try { return JSON.parse(ls.get('conteo_cola') || '[]'); } catch (e) { return []; } };
@@ -260,8 +455,9 @@ let enviando = null;
 function anotar(vid, cantidad, codigo) {
   const uid = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
   ls.set('conteo_cola', JSON.stringify([...cola(), { uid, conteo: C.id, loc_id: LOC, vid, cantidad, codigo: codigo || '', t: Date.now(), u: S.usuario }]));
+  if (codigo && normCodigo(codigo) !== normCodigo((CAT.get(vid) || {}).sku)) { const k = normCodigo(codigo), a = CAPT.get(k) || []; if (!a.includes(vid)) a.push(vid); CAPT.set(k, a); }
   if (!cola().some(x => x.uid === uid)) return toast('Este navegador no deja guardar datos. Sal del modo privado y vuelve a intentar.', true);
-  enviarCola(true);
+  pintarListas(); enviarCola(true);
 }
 async function enviarCola(avisar) {
   if (enviando) { await enviando; if (!cola().some(x => x.u === S.usuario)) return; }
@@ -290,21 +486,28 @@ window.addEventListener('online', () => { if (S) enviarCola(true); });
 
 // ── Cámara ──
 let flujo = null, lector = null, turno = 0, ultimo = { c: '', t: 0 }, sumar1 = ls.get('conteo_sumar1') === '1';
-async function crearLector() {
-  if (lector) return lector;
-  const quiero = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code', 'data_matrix'];
+// soloBarras: al capturar el código de un producto se ignoran los QR de la caja
+async function crearLector(soloBarras) {
+  const k = soloBarras ? 'b' : 't'; lector = lector || {}; if (lector[k]) return lector[k];
+  const quiero = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', ...(soloBarras ? [] : ['qr_code', 'data_matrix'])];
   // Lector del navegador si lo tiene (Android); si no (iPhone), el que viene con el portal
-  if ('BarcodeDetector' in window) { try { const f = await window.BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13') && f.includes('code_128')) return lector = new window.BarcodeDetector({ formats: quiero.filter(x => f.includes(x)) }); } catch (e) {} }
+  if ('BarcodeDetector' in window) { try { const f = await window.BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13') && f.includes('code_128')) return lector[k] = new window.BarcodeDetector({ formats: quiero.filter(x => f.includes(x)) }); } catch (e) {} }
   BarcodeDetectionAPI.prepareZXingModule({ overrides: { locateFile: (p, pre) => p.endsWith('.wasm') ? '/vendor/zxing_reader.wasm' : pre + p } });
-  return lector = new BarcodeDetectionAPI.BarcodeDetector({ formats: quiero });
+  return lector[k] = new BarcodeDetectionAPI.BarcodeDetector({ formats: quiero });
 }
 function pararCamara() { turno++; if (flujo) { flujo.getTracks().forEach(t => t.stop()); flujo = null; } }
-async function escanear(seguir) {
-  pararCamara(); vieneDeCamara = true; if (seguir) ultimo.t = Date.now(); else ultimo = { c: "", t: 0 }; const mio = turno;
+const htmlVideo = () => '<div class="video"><video id="vid" playsinline muted autoplay></video><div class="mira"></div></div>';
+function escanear(seguir) {
+  vieneDeCamara = true; if (seguir) ultimo.t = Date.now(); else ultimo = { c: '', t: 0 };
   abrirModal(`<div class="entre"><h3>Apunta al código de barras</h3><button class="btn btn-sec btn-ch" onclick="vieneDeCamara=false;cerrarModal()">Cerrar</button></div>
-    <div class="video" style="margin-top:10px"><video id="vid" playsinline muted autoplay></video><div class="mira"></div></div>
+    <div style="margin-top:10px">${htmlVideo()}</div>
     <div class="lados"><label><input type="checkbox" ${sumar1 ? 'checked' : ''} onchange="sumar1=this.checked;ls.set('conteo_sumar1',sumar1?'1':'0')"> Sumar 1 por cada lectura</label><button class="btn btn-sec btn-ch" id="luz" style="display:none">Linterna</button></div>
     <div class="desc" id="leido" style="min-height:40px;margin-top:6px">Con "Sumar 1" cada lectura cuenta una unidad. Sin eso, escaneas una vez y escribes cuántas hay.</div>`);
+  camara(alLeer);
+}
+// Abre la cámara en #vid y llama a fn(código) con cada lectura; fn devuelve true para terminar
+async function camara(fn, soloBarras) {
+  pararCamara(); const mio = turno;
   try {
     if (!navigator.mediaDevices) throw Object.assign(new Error(), { name: 'SinCamara' });
     const f = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
@@ -312,15 +515,16 @@ async function escanear(seguir) {
     flujo = f; const v = $('vid'); v.srcObject = f; await v.play();
     const pista = f.getVideoTracks()[0], cap = pista.getCapabilities ? pista.getCapabilities() : {};
     if (cap.torch) { let on = false; $('luz').style.display = ''; $('luz').onclick = () => pista.applyConstraints({ advanced: [{ torch: on = !on }] }).catch(() => {}); }
-    const L = await crearLector();
+    const L = await crearLector(soloBarras);
     let previo = '', fallos = 0;
     while (mio === turno) {
       try {
         const r = v.readyState >= 2 ? await L.detect(v) : []; fallos = 0;
         if (mio !== turno) return;
-        const c = r[0] && r[0].rawValue;
+        // Si la caja trae varios códigos a la vista, primero el EAN/UPC del fabricante
+        const x = r.find(y => /^(ean|upc)/.test(y.format)) || r[0], c = x && x.rawValue;
         // Dos lecturas iguales seguidas: evita códigos mal leídos
-        if (c && c === previo) { previo = ''; if (alLeer(c)) return; } else previo = c || '';
+        if (c && c === previo) { previo = ''; if (fn(c)) return; } else previo = c || '';
         // Al sumar 1, hay que alejar el código para que la misma etiqueta no se cuente dos veces
         if (c && c === ultimo.c) ultimo.t = Date.now();
       } catch (e) { if (++fallos > 20) throw e; }
@@ -329,7 +533,7 @@ async function escanear(seguir) {
   } catch (e) {
     if (mio !== turno) return;
     const m = e.name === 'NotAllowedError' ? 'La cámara está bloqueada. Dale permiso a este sitio en los ajustes del navegador.' : /NotFound|SinCamara/.test(e.name) ? 'Este equipo no tiene cámara disponible.' : 'No se pudo abrir el lector.';
-    pararCamara(); if ($('leido')) $('leido').innerHTML = `<span class="chip c-r">Sin cámara</span> ${m} Puedes buscar por SKU o nombre.`;
+    pararCamara(); if ($('leido')) $('leido').innerHTML = `<span class="chip c-r">Sin cámara</span> ${m} Puedes seguir sin escanear.`;
   }
 }
 function pitido(ok) {
@@ -351,8 +555,8 @@ function leido(c, camara) {
   pararCamara();
   if (v.length > 1) return abrirModal(`<h3>Este código lo usan ${v.length} productos</h3><div class="desc">Elige el que tienes en la mano.</div><div style="margin:10px 0">${v.map(x => botonProd(CAT.get(x), `abrirProducto(${x},codPend)`)).join('')}</div><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button>`, codPend = c);
   codPend = c;
-  abrirModal(`<h3>Código sin producto</h3><div class="desc"><b class="sku">${esc(c)}</b> no está en el nombre ni en la descripción de ningún producto. Búscalo para contarlo ahora; el código hay que agregarlo en el sistema.</div>
-    <input id="vq" type="search" placeholder="SKU o nombre del producto" autocomplete="off" style="width:100%;margin-top:12px" oninput="$('vr').innerHTML=this.value.trim().length<2?'':hallar(this.value,25).map(p=>botonProd(p,'abrirProducto('+p.vid+',codPend)')).join('')||'<div class=vacio>Ningún producto coincide. Sepáralo y avisa al administrador.</div>'">
+  abrirModal(`<h3>Código sin producto</h3><div class="desc"><b class="sku">${esc(c)}</b> no está en el nombre ni en la descripción de ningún producto. Búscalo una vez: el código queda anotado y saldrá en el Excel.</div>
+    <input id="vq" type="search" placeholder="SKU o producto" autocomplete="off" style="width:100%;margin-top:12px" oninput="$('vr').innerHTML=this.value.trim().length<2?'':hallar(this.value).lista.slice(0,25).map(p=>botonProd(p,'abrirProducto('+p.vid+',codPend)')).join('')||'<div class=vacio>Ningún producto coincide. Sepáralo y avisa al administrador.</div>'">
     <div id="vr" style="margin:8px 0"></div><div class="fila"><button class="btn btn-sec" onclick="reintentarCod()">Ya lo agregué al sistema</button><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button></div>`);
   $('vq').focus();
 }
@@ -398,7 +602,7 @@ function filasVista() {
 const kf = f => f.loc_id + ':' + f.vid;
 function pintarFilas() {
   const fs = filasVista(), ab = R.conteo.estado === 'abierto', max = 300;
-  const senal = f => [f.movido && '<span class="chip c-w">Hubo movimiento al contar</span>', f.traslado && `<span class="chip c-v">Posible traslado: ${nf(f.traslado)}</span>`, f.kit && '<span class="chip c-v">Pieza de kit</span>', f.reservado && f.dif ? `<span class="chip c-g">${nf(f.reservado)} reservadas</span>` : '', f.decision_vencida && '<span class="chip c-w">Cambió: decide otra vez</span>'].filter(Boolean).join(' ');
+  const senal = f => [f.movido && '<span class="chip c-w">Hubo movimiento al contar</span>', f.traslado && `<span class="chip c-v">Posible traslado: ${nf(f.traslado)}</span>`, f.kit && '<span class="chip c-v">Pieza de kit</span>', f.padre && '<span class="chip c-r">Producto padre con stock: corregir en el ERP</span>', f.reservado && f.dif ? `<span class="chip c-g">${nf(f.reservado)} reservadas</span>` : '', f.decision_vencida && '<span class="chip c-w">Cambió: decide otra vez</span>'].filter(Boolean).join(' ');
   $('filas').innerHTML = !fs.length ? '<div class="vacio">Nada con este filtro.</div>' : `<div class="tabla-wrap"><table><thead><tr>${ab ? `<th><input type="checkbox" aria-label="Marcar todos" onchange="marcarTodo(this.checked)"></th>` : ''}<th>Producto</th><th>Ubicación</th><th>Estado</th><th class="n">Sistema</th><th class="n">Contado</th><th class="n">Diferencia</th><th class="n">Valor</th><th></th></tr></thead><tbody>${fs.slice(0, max).map(f => `<tr>${ab ? `<td>${f.contado != null ? `<input type="checkbox" aria-label="Marcar ${esc(f.sku)}" ${marcadas.has(kf(f)) ? 'checked' : ''} onchange="this.checked?marcadas.add('${kf(f)}'):marcadas.delete('${kf(f)}');botonRec()">` : ''}</td>` : ''}
     <td><div class="nom">${esc(f.producto)}</div><div class="sku">${esc(f.sku)}</div><div style="margin-top:4px">${senal(f)}</div></td><td>${esc(f.ubicacion)}</td><td><span class="chip ${EST[f.estado][1]}">${EST[f.estado][0]}</span></td><td class="n">${nf(f.sistema)}</td><td class="n">${f.contado == null ? '—' : nf(f.contado)}${f.contado_antes != null ? `<div class="desc">antes ${nf(f.contado_antes)}</div>` : ''}</td>
     <td class="n ${f.dif > 0 ? 'mas' : f.dif < 0 ? 'menos' : ''}">${f.dif == null ? '—' : signo(f.dif)}</td><td class="n">${f.dif ? (f.costo ? money(Math.abs(f.valor)) : 'sin costo') : '—'}</td>

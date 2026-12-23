@@ -19,9 +19,14 @@
 //  · No contado ≠ cero: queda "sin contar" hasta que alguien lo cuente o el maestro
 //    confirme que no está.
 //  · El ajuste es una cantidad a SUMAR o RESTAR, no el stock final.
+//  · Los productos padre (variables) no se cuentan. Si alguno tiene stock por error en el
+//    ERP, no sale en el celular pero sí en la revisión, marcado para corregirlo allá.
 //  · Consignación no se cuenta: solo se valida por cliente.
 //  · Códigos de barras: NO se guardan en el portal. Viven en el ERP, escritos en el
 //    nombre o la descripción del producto; aquí solo se leen. También se reconoce el SKU.
+//    Mientras el ERP no los tenga, al contar se puede escanear la etiqueta: el código queda
+//    en la anotación (conteo_registros.codigo) y sale en la hoja "Códigos de barras" del
+//    Excel (SKU + código) para subirlo al ERP. Sirve para reconocerlo solo en ese conteo.
 // ═══════════════════════════════════════════════════════════════════════════
 
 const { EMPRESAS_BI, nombreProdVar, nombreTrazable, cabeceraExcel, fechaHoraLima } = require('./comunes');
@@ -91,6 +96,7 @@ function calcularRevision(d) {
       ronda, contado: null, sistema: f.qty, reservado: f.res, dif: null, costo: r2(costo), valor: 0,
       movido: false, traslado: 0, usuarios: [...new Set(f.regs.map(r => r.usuario).filter(Boolean))],
       contado_antes: prev.length ? suma(prev) : null,
+      padre: !!c.padre,
       kit: /PCK/i.test(c.sku || '') || d.kits.has(String(c.sku || '').toUpperCase())
     };
     if (act.length) {
@@ -147,6 +153,19 @@ function calcularRevision(d) {
   };
 }
 
+// Lista SKU + código sin repetir, con aviso cuando no es uno a uno
+function codigosDelConteo(registros, porVid) {
+  const m = new Map();
+  registros.forEach(x => {
+    const f = porVid.get(x.vid) || {}, n = normCodigo(x.codigo);
+    if (n && n !== normCodigo(f.sku)) m.set(x.vid + '|' + n, { vid: x.vid, n, sku: f.sku || '—', codigo: String(x.codigo).trim(), producto: f.producto || '' });
+  });
+  const l = [...m.values()];
+  l.forEach(x => { x.revisar = [l.filter(y => y.n === x.n).length > 1 && 'El mismo código está en varios productos',
+    l.filter(y => y.vid === x.vid).length > 1 && 'El producto tiene varios códigos'].filter(Boolean).join(' · '); });
+  return l.sort((a, b) => (b.revisar ? 1 : 0) - (a.revisar ? 1 : 0) || a.sku.localeCompare(b.sku));
+}
+
 module.exports = function registrarConteo({ app, authAdmin, requiereModulo, soloMaestro, prodPool, portalPool }) {
   const mCon = requiereModulo('conteo');
   const quien = req => (req.admin && req.admin.usuario) || '';
@@ -198,11 +217,19 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
     // La descripción solo se trae si contiene algo que parezca un código (son textos largos)
     const desc = cols.map((c, i) => `, CASE WHEN ${c} REGEXP '[0-9]{8}|[0-9] [0-9]{5,6} [0-9]{5,6}' THEN ${c} END AS d${i}`).join('');
     const [rows] = await prodPool.query(`
-      SELECT pv.id AS vid, TRIM(pv.sku) AS sku, pv.name AS variacion, p.name AS producto${desc}
+      SELECT pv.id AS vid, pv.product_id AS pid, pv.product_type AS tipo, TRIM(pv.sku) AS sku, pv.name AS variacion, p.name AS producto${desc}
         FROM product_variations pv LEFT JOIN products p ON p.id = pv.product_id
        WHERE pv.deleted_at IS NULL AND pv.product_type <> 'variable'
           OR pv.id IN (SELECT product_variation_id FROM location_stocks WHERE quantity <> 0)`);
-    _cat = new Map(rows.map(r => [Number(r.vid), { sku: r.sku || '', nombre: nombreProdVar(r.producto, r.variacion),
+    // Foto: la de la variación; si no tiene, la del producto (igual que el Cotizador)
+    const imgVar = new Map(), imgProd = new Map();
+    try {
+      const [imgs] = await prodPool.query(`SELECT product_id AS pid, product_variation_id AS vid, path FROM product_images
+        WHERE deleted_at IS NULL AND path LIKE 'http%' ORDER BY is_primary DESC, sort_order ASC, id ASC`);
+      imgs.forEach(i => { const [m, k] = i.vid != null ? [imgVar, i.vid] : [imgProd, i.pid]; if (k != null && !m.has(k)) m.set(k, i.path); });
+    } catch (e) { console.warn('[conteo] sin fotos:', e.message); }
+    _cat = new Map(rows.map(r => [Number(r.vid), { padre: r.tipo === 'variable',
+      img: imgVar.get(r.vid) || imgProd.get(r.pid) || '', imgGeneral: r.tipo === 'variation' && !imgVar.has(r.vid) && imgProd.has(r.pid), sku: r.sku || '', nombre: nombreProdVar(r.producto, r.variacion),
       codigos: codigosEnTexto([r.producto, r.variacion, ...cols.map((_, i) => r['d' + i])].filter(Boolean).join(' | ')) }]));
     _catEn = Date.now(); return _cat;
   }
@@ -262,27 +289,32 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
   // ── Catálogo con los códigos leídos del ERP (sin stock ni costos) ────────
   app.get('/api/conteo/catalogo', authAdmin, mCon, ruta(async (req, res) => {
     const cat = await catalogo(!!req.query.fresco);
-    res.json({ items: [...cat].map(([vid, c]) => [vid, c.sku, c.nombre]),
-      codigos: [...cat].flatMap(([vid, c]) => c.codigos.map(x => [x, vid])) });
+    const hijos = [...cat].filter(([, c]) => !c.padre);
+    res.json({ items: hijos.map(([vid, c]) => [vid, c.sku, c.nombre, c.img, c.imgGeneral ? 1 : 0]),
+      codigos: hijos.flatMap(([vid, c]) => c.codigos.map(x => [x, vid])) });
   }));
+
+  const esSku = (codigo, vid, cat) => normCodigo(codigo) === normCodigo((cat.get(Number(vid)) || {}).sku);
 
   // ── Contar (ciego) ───────────────────────────────────────────────────────
   app.get('/api/conteo/:id(\\d+)/avance', authAdmin, mCon, ruta(async (req, res) => {
     const c = await leerConteo(req.params.id), loc = enConteo(c, req.query.loc);
-    const [[regs], [lin], [st], cat] = await Promise.all([
-      portalPool.query(`SELECT id, vid, ronda, cantidad, usuario, creado_en FROM conteo_registros
+    const [[regs], [lin], [st], cat, [cods]] = await Promise.all([
+      portalPool.query(`SELECT id, vid, ronda, cantidad, codigo, usuario, creado_en FROM conteo_registros
         WHERE conteo_id = ? AND loc_id = ? AND anulado_por IS NULL ORDER BY id DESC`, [c.id, loc]),
       portalPool.query('SELECT vid, ronda FROM conteo_lineas WHERE conteo_id = ? AND loc_id = ? AND ronda > 1', [c.id, loc]),
       prodPool.query('SELECT product_variation_id AS vid FROM location_stocks WHERE location_id = ? AND quantity <> 0', [loc]),
-      catalogo()]);
+      catalogo(),
+      portalPool.query("SELECT DISTINCT codigo, vid FROM conteo_registros WHERE conteo_id = ? AND codigo <> '' AND anulado_por IS NULL", [c.id])]);
     const ronda = new Map(lin.map(l => [l.vid, l.ronda]));
     const vig = regs.filter(r => r.ronda === (ronda.get(r.vid) || 1)), ya = new Set(vig.map(r => r.vid));
-    const pend = st.map(s => Number(s.vid)).filter(v => !ya.has(v) && !ronda.has(v)
+    const pend = st.map(s => Number(s.vid)).filter(v => !ya.has(v) && !ronda.has(v) && !(cat.get(v) || {}).padre
       && (!c.marca || marcaDe((cat.get(v) || {}).nombre) === c.marca));
     res.json({
       estado: c.estado,
-      registros: vig.map(r => ({ id: r.id, vid: r.vid, cantidad: r.cantidad, usuario: r.usuario,
+      registros: vig.map(r => ({ id: r.id, vid: r.vid, cantidad: r.cantidad, codigo: r.codigo, usuario: r.usuario,
         hora: fechaHoraLima(r.creado_en), mio: r.usuario === quien(req) || !!req.admin.maestro })),
+      codigos: cods.filter(x => !esSku(x.codigo, x.vid, cat)).map(x => [x.codigo, x.vid]),
       pendientes: pend, recontar: [...ronda.keys()].filter(v => !ya.has(v))
     });
   }));
@@ -300,6 +332,15 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
     await portalPool.query(`INSERT INTO conteo_registros (uid, conteo_id, loc_id, vid, ronda, cantidad, sistema, demora, codigo, usuario, creado_en)
       VALUES (?,?,?,?,?,?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE uid = uid`,
       [uid, c.id, loc, vid, l ? l.ronda : 1, cant, Number(st.q), Math.min(Math.max(0, Math.round(Number(b.demora) || 0)), 1e6), txt(b.codigo, 80), quien(req)]);
+    res.json({ ok: true });
+  }));
+
+  // Agregar, cambiar o quitar el código de barras de algo ya anotado (no toca la cantidad)
+  app.put('/api/conteo/:id(\\d+)/registro/:rid(\\d+)/codigo', authAdmin, mCon, ruta(async (req, res) => {
+    const c = await leerConteo(req.params.id, true);
+    const [x] = await portalPool.query('UPDATE conteo_registros SET codigo = ? WHERE id = ? AND conteo_id = ? AND anulado_por IS NULL',
+      [txt(req.body.codigo, 80), Number(req.params.rid), c.id]);
+    if (!x.affectedRows) throw falla(404, 'Esa anotación ya no existe.');
     res.json({ ok: true });
   }));
 
@@ -476,7 +517,7 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
     const S = '#,##0.00', EST = { cuadra: 'Cuadra', falta: 'Falta', sobra: 'Sobra', sin_contar: 'Sin contar', recontar: 'Por recontar' };
     const DEC = { ajustar: 'Ajustar', no_ajustar: 'No ajustar' }, ubi = new Map(r.ubicaciones.map(u => [u.id, u.nombre]));
     const emp = f => EMPRESAS_BI[f.company_id] || (f.empresas.length > 1 ? 'Por definir (dos empresas)' : '');
-    const obs = f => [f.movido && 'Hubo movimiento mientras se contaba', f.traslado && `Posible traslado sin registrar (${f.traslado})`, f.kit && 'Pieza de kit', f.reservado && `${f.reservado} reservadas`].filter(Boolean).join(' · ');
+    const obs = f => [f.movido && 'Hubo movimiento mientras se contaba', f.traslado && `Posible traslado sin registrar (${f.traslado})`, f.kit && 'Pieza de kit', f.padre && 'Producto padre con stock: corregir en el ERP', f.reservado && `${f.reservado} reservadas`].filter(Boolean).join(' · ');
     hoja('Resumen', 'Conteo físico — resumen', [['Ubicación', 28], ['Productos', 11], ['Contados', 11], ['Cuadran', 10], ['Exactitud %', 12], ['Sin contar', 11],
       ['Por recontar', 12], ['Unid. contadas', 14], ['Valor contado (S/)', 17, S], ['Faltan und.', 11], ['Faltante (S/)', 14, S], ['Sobran und.', 11], ['Sobrante (S/)', 14, S]],
       [...r.ubicaciones, { nombre: 'TOTAL', ...r.resumen }].map(u => [u.nombre, u.productos, u.contados, u.cuadra, u.exactitud, u.sin_contar, u.recontar,
@@ -494,6 +535,8 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
     hoja('Consignación', 'Consignación (solo validación)', [['Cliente', 32], ['Validación', 14], ['Nota', 34], ['SKU', 20], ['Producto', 48], ['Cantidad en sistema', 18]],
       r.consignacion.flatMap(u => u.items.map(i => [u.nombre, ({ validada: 'Validada', diferencia: 'Con diferencia' })[u.estado] || 'Pendiente', u.nota, i.sku, i.producto, i.cantidad])));
     const porVid = new Map(r.filas.map(f => [f.vid, f]));
+    hoja('Códigos de barras', 'Códigos escaneados al contar (para subir al ERP)', [['SKU', 22], ['Código de barras', 20], ['Producto', 54], ['Revisar', 44]],
+      codigosDelConteo(r.registros, porVid).map(x => [x.sku, x.codigo, x.producto, x.revisar]));
     hoja('Anotaciones', 'Anotaciones una por una', [['Fecha y hora', 24], ['Usuario', 16], ['Ubicación', 24], ['SKU', 20], ['Producto', 48], ['Ronda', 8], ['Cantidad', 10], ['Sistema al contar', 16], ['Código leído', 18]],
       r.registros.map(x => [x.hora, x.usuario, ubi.get(x.loc_id), (porVid.get(x.vid) || {}).sku, (porVid.get(x.vid) || {}).producto, x.ronda, x.cantidad, x.sistema, x.codigo]));
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -503,4 +546,4 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
 
   return { prepararTablas };
 };
-module.exports._test = { calcularRevision, normCodigo, codigosEnTexto, digitoOk };
+module.exports._test = { calcularRevision, codigosDelConteo, normCodigo, codigosEnTexto, digitoOk };

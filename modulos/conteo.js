@@ -3,7 +3,7 @@
 //  Backend aquí; frontend propio en public/conteo.html (iframe en el panel).
 //
 //  Permisos
-//    conteo    contar: escanear, anotar cantidades y vincular códigos de barras.
+//    conteo    contar: escanear y anotar cantidades.
 //              NUNCA recibe el stock del sistema ni costos (conteo ciego).
 //    maestro   crear, revisar diferencias, aprobar ajustes, cerrar y exportar.
 //
@@ -20,8 +20,8 @@
 //    confirme que no está.
 //  · El ajuste es una cantidad a SUMAR o RESTAR, no el stock final.
 //  · Consignación no se cuenta: solo se valida por cliente.
-//  · Códigos de barras: tabla propia (código → producto). También se reconocen el SKU
-//    y un código de 8 a 14 dígitos escrito en el nombre del producto.
+//  · Códigos de barras: NO se guardan en el portal. Viven en el ERP, escritos en el
+//    nombre o la descripción del producto; aquí solo se leen. También se reconoce el SKU.
 // ═══════════════════════════════════════════════════════════════════════════
 
 const { EMPRESAS_BI, nombreProdVar, nombreTrazable, cabeceraExcel, fechaHoraLima } = require('./comunes');
@@ -41,9 +41,13 @@ function normCodigo(c) {
   const x = String(c == null ? '' : c).replace(/\s+/g, '').toUpperCase().slice(0, 80);
   return /^\d{8,14}$/.test(x) ? (x.replace(/^0+/, '') || '0') : x;
 }
-// Códigos escritos dentro del nombre: grupos de 8, 12, 13 o 14 dígitos con dígito de control válido
-function codigosEnNombre(nombre) {
-  return (String(nombre || '').match(/(?<![\dA-Za-z])\d{8,14}(?![\dA-Za-z])/g) || []).filter(digitoOk);
+// Códigos escritos en el nombre o la descripción: 8 a 14 dígitos seguidos, o separados
+// como se imprimen bajo las barras ("8 019227 307634"), si el dígito de control es válido.
+function codigosEnTexto(texto) {
+  const t = String(texto || '').replace(/&nbsp;|\u00a0/g, ' ');
+  const juntos = t.match(/(?<!\d)\d{8,14}(?!\d)/g) || [];
+  const separados = (t.match(/(?<!\d)\d \d{5,6} \d{5,6}(?: \d)?(?!\d)/g) || []).map(x => x.replace(/ /g, '')).filter(digitoOk);
+  return [...new Set([...juntos, ...separados].map(normCodigo))];
 }
 function digitoOk(c) {
   if (![8, 12, 13, 14].includes(c.length)) return false;
@@ -176,26 +180,35 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
       conteo_id INT NOT NULL, loc_id INT NOT NULL, estado VARCHAR(12) NOT NULL, unidades INT NOT NULL, skus INT NOT NULL,
       nota VARCHAR(500) NOT NULL DEFAULT '', usuario VARCHAR(120) NOT NULL DEFAULT '', validado_en DATETIME NOT NULL,
       PRIMARY KEY (conteo_id, loc_id))`);
-    await portalPool.query(`CREATE TABLE IF NOT EXISTS conteo_codigos (
-      codigo VARCHAR(80) NOT NULL, vid INT NOT NULL, original VARCHAR(80) NOT NULL DEFAULT '',
-      usuario VARCHAR(120) NOT NULL DEFAULT '', creado_en DATETIME NOT NULL, PRIMARY KEY (codigo, vid), INDEX (vid))`);
   }
   let _tab = null;
   const tablas = () => (_tab = _tab || prepararTablas().catch(e => { _tab = null; throw e; }));
 
   // ── Lecturas del ERP ─────────────────────────────────────────────────────
-  let _cat = null, _catEn = 0, _catProm = null;
-  function catalogo(fresco) {
-    if (_cat && !fresco && Date.now() - _catEn < 5 * 60e3) return Promise.resolve(_cat);
-    return (_catProm = _catProm || prodPool.query(`
-      SELECT pv.id AS vid, TRIM(pv.sku) AS sku, pv.name AS variacion, p.name AS producto
+  let _cat = null, _catEn = 0, _catProm = null, _cols = null;
+  // Columnas de descripción que existan (en el producto y en la variación)
+  async function colsDescripcion() {
+    if (_cols) return _cols;
+    const de = async (tabla, alias) => (await prodPool.query(`SHOW COLUMNS FROM ${tabla}`))[0].map(c => c.Field)
+      .filter(c => /^(description|short_description)$/i.test(c)).map(c => `${alias}.\`${c}\``);
+    return (_cols = [...await de('products', 'p'), ...await de('product_variations', 'pv')]);
+  }
+  async function leerCatalogo() {
+    const cols = await colsDescripcion();
+    // La descripción solo se trae si contiene algo que parezca un código (son textos largos)
+    const desc = cols.map((c, i) => `, CASE WHEN ${c} REGEXP '[0-9]{8}|[0-9] [0-9]{5,6} [0-9]{5,6}' THEN ${c} END AS d${i}`).join('');
+    const [rows] = await prodPool.query(`
+      SELECT pv.id AS vid, TRIM(pv.sku) AS sku, pv.name AS variacion, p.name AS producto${desc}
         FROM product_variations pv LEFT JOIN products p ON p.id = pv.product_id
        WHERE pv.deleted_at IS NULL AND pv.product_type <> 'variable'
-          OR pv.id IN (SELECT product_variation_id FROM location_stocks WHERE quantity <> 0)`)
-      .then(([rows]) => {
-        _cat = new Map(rows.map(r => [Number(r.vid), { sku: r.sku || '', nombre: nombreProdVar(r.producto, r.variacion) }]));
-        _catEn = Date.now(); return _cat;
-      }).finally(() => { _catProm = null; }));
+          OR pv.id IN (SELECT product_variation_id FROM location_stocks WHERE quantity <> 0)`);
+    _cat = new Map(rows.map(r => [Number(r.vid), { sku: r.sku || '', nombre: nombreProdVar(r.producto, r.variacion),
+      codigos: codigosEnTexto([r.producto, r.variacion, ...cols.map((_, i) => r['d' + i])].filter(Boolean).join(' | ')) }]));
+    _catEn = Date.now(); return _cat;
+  }
+  function catalogo(fresco) {
+    if (_cat && !fresco && Date.now() - _catEn < 5 * 60e3) return Promise.resolve(_cat);
+    return (_catProm = _catProm || leerCatalogo().finally(() => { _catProm = null; }));
   }
   const ubicacionesERP = async () => (await prodPool.query(
     `SELECT id, name AS nombre, type AS tipo, is_active AS activa FROM locations ORDER BY name`))[0]
@@ -240,50 +253,11 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
     res.json({ ok: true, id: r.insertId });
   }));
 
-  // ── Catálogo y códigos de barras (sin stock ni costos) ───────────────────
+  // ── Catálogo con los códigos leídos del ERP (sin stock ni costos) ────────
   app.get('/api/conteo/catalogo', authAdmin, mCon, ruta(async (req, res) => {
     const cat = await catalogo(!!req.query.fresco);
-    const [cods] = await portalPool.query('SELECT codigo, vid FROM conteo_codigos');
-    const pares = new Map(cods.map(c => [c.codigo + '|' + c.vid, [c.codigo, Number(c.vid)]]));
-    cat.forEach((c, vid) => codigosEnNombre(c.nombre).forEach(x => { const n = normCodigo(x); pares.set(n + '|' + vid, [n, vid]); }));
-    res.json({ items: [...cat].map(([vid, c]) => [vid, c.sku, c.nombre]), codigos: [...pares.values()] });
-  }));
-
-  app.post('/api/conteo/codigos', authAdmin, mCon, ruta(async (req, res) => {
-    const codigo = normCodigo(req.body.codigo), vid = Number(req.body.vid);
-    if (codigo.length < 4) throw falla(400, 'El código es muy corto.');
-    if (!(await catalogo()).has(vid)) throw falla(404, 'Ese producto no está en el sistema.');
-    await portalPool.query('INSERT INTO conteo_codigos (codigo, vid, original, usuario, creado_en) VALUES (?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE vid = vid',
-      [codigo, vid, txt(req.body.codigo, 80), quien(req)]);
-    res.json({ ok: true, codigo });
-  }));
-  app.get('/api/conteo/codigos', authAdmin, soloMaestro, ruta(async (req, res) => {
-    const cat = await catalogo();
-    const [rows] = await portalPool.query('SELECT * FROM conteo_codigos ORDER BY creado_en DESC, codigo');
-    res.json(rows.map(r => ({ codigo: r.original || r.codigo, clave: r.codigo, vid: r.vid, usuario: r.usuario,
-      sku: (cat.get(Number(r.vid)) || {}).sku || '—', producto: (cat.get(Number(r.vid)) || {}).nombre || '' })));
-  }));
-  app.delete('/api/conteo/codigos', authAdmin, soloMaestro, ruta(async (req, res) => {
-    await portalPool.query('DELETE FROM conteo_codigos WHERE codigo = ? AND vid = ?', [txt(req.query.codigo, 80), Number(req.query.vid) || 0]);
-    res.json({ ok: true });
-  }));
-  // Pegar desde Excel: una línea por producto, SKU ⇥ código (también ; o ,)
-  app.post('/api/conteo/codigos/pegar', authAdmin, soloMaestro, ruta(async (req, res) => {
-    const porSku = new Map(); (await catalogo(true)).forEach((c, vid) => { if (c.sku) porSku.set(c.sku.toUpperCase(), vid); });
-    const filas = [], errores = [];
-    String(req.body.texto || '').split(/\r?\n/).slice(0, 20000).forEach((l, i) => {
-      if (!l.trim()) return;
-      const [sku, cod] = l.split(/[\t;,]/).map(x => (x || '').trim());
-      if (i === 0 && /^sku$/i.test(sku)) return;
-      const vid = porSku.get(String(sku).toUpperCase()), n = normCodigo(cod);
-      if (!vid) errores.push(`Línea ${i + 1}: el SKU "${txt(sku, 60)}" no existe`);
-      else if (/^\d(\.\d+)?E\+?\d+$/.test(n)) errores.push(`Línea ${i + 1}: Excel recortó el código (${n}); dale formato de texto a la columna`);
-      else if (n.length < 4) errores.push(`Línea ${i + 1}: falta el código de ${txt(sku, 60)}`);
-      else filas.push([n, vid, txt(cod, 80), quien(req), new Date()]);
-    });
-    for (let i = 0; i < filas.length; i += 500)
-      await portalPool.query('INSERT INTO conteo_codigos (codigo, vid, original, usuario, creado_en) VALUES ? ON DUPLICATE KEY UPDATE original = VALUES(original)', [filas.slice(i, i + 500)]);
-    res.json({ ok: true, guardados: filas.length, errores: errores.slice(0, 50), n_errores: errores.length });
+    res.json({ items: [...cat].map(([vid, c]) => [vid, c.sku, c.nombre]),
+      codigos: [...cat].flatMap(([vid, c]) => c.codigos.map(x => [x, vid])) });
   }));
 
   // ── Contar (ciego) ───────────────────────────────────────────────────────
@@ -523,4 +497,4 @@ module.exports = function registrarConteo({ app, authAdmin, requiereModulo, solo
 
   return { prepararTablas };
 };
-module.exports._test = { calcularRevision, normCodigo, codigosEnNombre, digitoOk };
+module.exports._test = { calcularRevision, normCodigo, codigosEnTexto, digitoOk };

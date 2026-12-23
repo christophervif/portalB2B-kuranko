@@ -96,7 +96,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);padding:0
 // ═══════════════════════════════════════════════════════════════════════════
 //  Conteo físico — frontend (mini-app en iframe dentro de admin.html)
 //  Backend: modulos/conteo.js (/api/conteo…). Token compartido: localStorage 'admtoken'.
-//  Vistas: lista de conteos · contar (celular, ciego) · revisar (maestro) · códigos (maestro)
+//  Vistas: lista de conteos · contar (celular, ciego) · revisar (maestro)
 // ═══════════════════════════════════════════════════════════════════════════
 const ls = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 const TOKEN = ls.get('admtoken') || '';
@@ -135,7 +135,7 @@ const inicio = intenta(async () => {
     <div class="fila">${c.estado === 'abierto' ? `<button class="btn" onclick="abrirConteo(${c.id})">Contar</button>` : ''}${S.maestro ? `<button class="btn btn-sec" onclick="abrirRevision(${c.id})">Revisar</button>` : ''}</div></div>`;
   $('app').innerHTML = `<div class="card"><div class="entre"><div><h3>Conteo físico</h3>
       <div class="desc">${S.maestro ? 'Crea un conteo, el almacén cuenta desde el celular y aquí revisas las diferencias.' : 'Elige un conteo para empezar. Cuenta lo que ves en el estante.'}</div></div>
-      ${S.maestro ? '<div class="fila"><button class="btn btn-sec" onclick="verCodigos()">Códigos de barras</button><button class="btn" onclick="nuevoConteo()">Nuevo conteo</button></div>' : ''}</div>
+      ${S.maestro ? '<div class="fila"><button class="btn" onclick="nuevoConteo()">Nuevo conteo</button></div>' : ''}</div>
       <div style="margin-top:12px">${S.conteos.map(fila).join('') || `<div class="vacio">${S.maestro ? 'Aún no hay conteos. Prueba primero con una marca pequeña.' : 'No hay ningún conteo abierto. Pide al administrador que cree uno.'}</div>`}</div></div>`;
 });
 
@@ -188,6 +188,14 @@ function pintarContar() {
         <input id="buscar" type="search" placeholder="Buscar por SKU, nombre o código" autocomplete="off" oninput="buscar()" onkeydown="if(event.key==='Enter')enterBuscar()" aria-label="Buscar producto"></div><div id="res"></div>` : ''}</div>
       <div id="cola"></div>${LOC ? '<div class="card" id="listas"><div class="vacio">Cargando…</div></div>' : ''}</div>`;
   pintarCola();
+}
+// Productos de un código leído: por el código escrito en el nombre o la descripción, o por el SKU.
+// Si no es un código numérico, se busca tal cual dentro del nombre.
+function porCodigo(c) {
+  const v = (COD.get(normCodigo(c)) || []).filter(x => CAT.has(x)), t = sinTilde(c).trim();
+  if (v.length || t.length < 5) return v;
+  const re = new RegExp('(^|[^a-z0-9])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])');
+  return [...CAT.values()].filter(p => re.test(p.b)).map(p => p.vid);
 }
 function hallar(q, max) {
   const p = sinTilde(q).split(/\s+/).filter(Boolean); if (!p.length) return [];
@@ -328,28 +336,30 @@ function pitido(ok) {
 function alLeer(c) { // true = dejar de leer
   if (c === ultimo.c && Date.now() - ultimo.t < 1200) return false;
   ultimo = { c, t: Date.now() };
-  const v = COD.get(normCodigo(c)) || [];
+  const v = porCodigo(c);
   pitido(v.length > 0);
   if (sumar1 && v.length === 1) { const p = CAT.get(v[0]); anotar(v[0], 1, c); $('leido').innerHTML = `<span class="chip c-ok">+1</span> ${esc(p.nombre)}<br>Aleja y vuelve a acercar para sumar otra.`; return false; }
   leido(c, true); return true;
 }
 function leido(c, camara) {
   vieneDeCamara = !!camara;
-  const v = (COD.get(normCodigo(c)) || []).filter(x => CAT.has(x));
+  const v = porCodigo(c);
   if (v.length === 1) return abrirProducto(v[0], c);
   pararCamara();
   if (v.length > 1) return abrirModal(`<h3>Este código lo usan ${v.length} productos</h3><div class="desc">Elige el que tienes en la mano.</div><div style="margin:10px 0">${v.map(x => botonProd(CAT.get(x), `abrirProducto(${x},codPend)`)).join('')}</div><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button>`, codPend = c);
   codPend = c;
-  abrirModal(`<h3>Código nuevo</h3><div class="desc">Todavía no sabemos de qué producto es <b class="sku">${esc(c)}</b>. Búscalo una vez y quedará guardado para siempre.</div>
-    <input id="vq" type="search" placeholder="SKU o nombre del producto" autocomplete="off" style="width:100%;margin-top:12px" oninput="$('vr').innerHTML=this.value.trim().length<2?'':hallar(this.value,25).map(p=>botonProd(p,'vincular('+p.vid+')')).join('')||'<div class=vacio>Ningún producto coincide. Sepáralo y avisa al administrador.</div>'">
-    <div id="vr" style="margin:8px 0"></div><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button>`);
+  abrirModal(`<h3>Código sin producto</h3><div class="desc"><b class="sku">${esc(c)}</b> no está en el nombre ni en la descripción de ningún producto. Búscalo para contarlo ahora; el código hay que agregarlo en el sistema.</div>
+    <input id="vq" type="search" placeholder="SKU o nombre del producto" autocomplete="off" style="width:100%;margin-top:12px" oninput="$('vr').innerHTML=this.value.trim().length<2?'':hallar(this.value,25).map(p=>botonProd(p,'abrirProducto('+p.vid+',codPend)')).join('')||'<div class=vacio>Ningún producto coincide. Sepáralo y avisa al administrador.</div>'">
+    <div id="vr" style="margin:8px 0"></div><div class="fila"><button class="btn btn-sec" onclick="reintentarCod()">Ya lo agregué al sistema</button><button class="btn btn-sec" onclick="cerrarModal()">Cancelar</button></div>`);
   $('vq').focus();
 }
 let codPend = '';
-const vincular = intenta(async vid => {
-  const c = codPend, d = await api('/api/conteo/codigos', 'POST', { codigo: c, vid });
-  const a = COD.get(d.codigo) || []; if (!a.includes(vid)) a.push(vid); COD.set(d.codigo, a);
-  abrirProducto(vid, c);
+// Vuelve a leer los nombres y descripciones del sistema y busca otra vez el mismo código
+const reintentarCod = intenta(async () => {
+  const c = codPend, cam = vieneDeCamara; toast('Leyendo el sistema…');
+  await cargarCatalogo(true);
+  if (!porCodigo(c).length) return toast('Todavía no aparece ese código en el sistema.', true);
+  leido(c, cam);
 });
 
 // ═══ Revisar (maestro) ═══
@@ -437,26 +447,6 @@ const excel = intenta(async () => {
   if (!r.ok) throw new Error('No se pudo generar el Excel.');
   const a = document.createElement('a'), url = URL.createObjectURL(await r.blob());
   a.href = url; a.download = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'conteo-fisico.xlsx'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
-});
-
-// ═══ Códigos de barras (maestro) ═══
-let CODS = [];
-const verCodigos = intenta(async () => {
-  CODS = await api('/api/conteo/codigos');
-  $('app').innerHTML = `<div class="card"><div class="entre"><div><h3>Códigos de barras</h3><div class="desc">Se guardan solos la primera vez que el almacén escanea una etiqueta nueva. También puedes pegarlos desde Excel.</div></div><div class="fila"><button class="btn btn-sec btn-ch" onclick="inicio()">Volver</button><button class="btn btn-sec btn-ch" onclick="copiarCods()">Copiar lista</button></div></div>
-    <label class="desc" for="peg" style="display:block;margin-top:12px">Pega dos columnas: SKU y código de barras</label><textarea id="peg" rows="4" style="width:100%"></textarea><div class="fila" style="margin-top:8px"><button class="btn btn-ch" onclick="pegar()">Guardar códigos</button></div><div id="peg-r" class="desc" style="margin-top:8px"></div></div>
-    <div class="card"><div class="entre"><h3>${nf(CODS.length)} guardados</h3><input type="search" placeholder="SKU, nombre o código" oninput="pintarCods(this.value)" aria-label="Buscar código"></div><div id="cods"></div></div>`;
-  pintarCods('');
-});
-function pintarCods(q) {
-  const t = sinTilde(q), l = CODS.filter(c => !t || sinTilde(c.codigo + ' ' + c.sku + ' ' + c.producto).includes(t));
-  $('cods').innerHTML = l.slice(0, 200).map(c => `<div class="item"><div class="cu"><div class="nom">${esc(c.producto)}</div><div class="sku">${esc(c.sku)} · ${esc(c.codigo)}</div></div><button class="btn-x" onclick="quitarCod(${CODS.indexOf(c)})">Quitar</button></div>`).join('') + (l.length > 200 ? `<div class="vacio">y ${nf(l.length - 200)} más</div>` : '') || '<div class="vacio">Aún no hay códigos.</div>';
-}
-const quitarCod = intenta(async i => { const c = CODS[i]; await api(`/api/conteo/codigos?codigo=${encodeURIComponent(c.clave)}&vid=${c.vid}`, 'DELETE'); CAT = null; toast('Código quitado'); verCodigos(); });
-const copiarCods = intenta(async () => { await navigator.clipboard.writeText('SKU\tCódigo\tProducto\n' + CODS.map(c => [c.sku, c.codigo, c.producto].join('\t')).join('\n')); toast('Lista copiada'); });
-const pegar = intenta(async () => {
-  const d = await api('/api/conteo/codigos/pegar', 'POST', { texto: $('peg').value }); CAT = null;
-  await verCodigos(); $('peg-r').innerHTML = `${nf(d.guardados)} guardados.${d.n_errores ? ` ${nf(d.n_errores)} con problema:<br>${d.errores.map(esc).join('<br>')}` : ''}`;
 });
 
 inicio();

@@ -452,12 +452,12 @@ module.exports = function registrarImportacion({
       let entradas = [], por = '';
       if (refs.length) {
         const [r1] = await prodPool.query(
-          `SELECT id, importacion_ref AS ref, reference_number AS doc, operation_type_code AS codigo FROM stock_entries WHERE importacion_ref IN (?)` + (await filtroEntradaVigente('')), [refs]);
+          `SELECT se.*, se.importacion_ref AS ref, se.reference_number AS doc, se.operation_type_code AS codigo FROM stock_entries se WHERE se.importacion_ref IN (?)` + (await filtroEntradaVigente('se')), [refs]);
         entradas = r1; por = 'Ref. importación';
       }
       if (!entradas.length && factura) {
         const [r2_] = await prodPool.query(
-          `SELECT id, importacion_ref AS ref, reference_number AS doc, operation_type_code AS codigo FROM stock_entries WHERE UPPER(TRIM(reference_number)) = ?` + (await filtroEntradaVigente('')), [factura.toUpperCase()]);
+          `SELECT se.*, se.importacion_ref AS ref, se.reference_number AS doc, se.operation_type_code AS codigo FROM stock_entries se WHERE UPPER(TRIM(se.reference_number)) = ?` + (await filtroEntradaVigente('se')), [factura.toUpperCase()]);
         entradas = r2_; por = 'N° de factura';
       }
       if (!entradas.length) return res.json({ encontrada: false, refs, factura });
@@ -472,6 +472,7 @@ module.exports = function registrarImportacion({
         SELECT sm.reference_id AS entrada, pv.sku, SUM(ABS(sm.quantity)) AS cantidad,
           (SELECT b.cost_price FROM stock_batches b WHERE b.stock_entry_id = sm.reference_id AND b.product_variation_id = sm.product_variation_id ORDER BY b.id LIMIT 1) AS costo,
           ${cb.has('cost_price_without_refund') ? '(SELECT b.cost_price_without_refund FROM stock_batches b WHERE b.stock_entry_id = sm.reference_id AND b.product_variation_id = sm.product_variation_id ORDER BY b.id LIMIT 1)' : 'NULL'} AS costo_sin,
+          ${cb.has('unit_price_foreign') ? '(SELECT b.unit_price_foreign FROM stock_batches b WHERE b.stock_entry_id = sm.reference_id AND b.product_variation_id = sm.product_variation_id ORDER BY b.id LIMIT 1)' : 'NULL'} AS exw,
           (SELECT b.company_id FROM stock_batches b WHERE b.stock_entry_id = sm.reference_id AND b.product_variation_id = sm.product_variation_id ORDER BY b.id LIMIT 1) AS empresa
           ${colLoc ? `, MAX(l.name) AS almacen${colCod ? ', MAX(l.`' + colCod + '`) AS almacen_cod' : ''}` : ''}
         FROM stock_movements sm
@@ -480,18 +481,34 @@ module.exports = function registrarImportacion({
         WHERE sm.reference_type = ? AND sm.reference_id IN (?)
         GROUP BY sm.reference_id, sm.product_variation_id, pv.sku`, [REF_ENTRADA, ids]);
 
+      // Almacén de cada entrada (stock_entries.location_id): código y nombre
+      const locEnt = {};
+      try {
+        const colCodL = await colCodigoLocation();
+        const locIds = [...new Set(entradas.map(e => e.location_id).filter(Boolean))];
+        if (locIds.length) {
+          const [ls] = await prodPool.query('SELECT id, name' + (colCodL ? ', `' + colCodL + '` AS cod' : '') + ' FROM locations WHERE id IN (?)', [locIds]);
+          const pm = {}; ls.forEach(x => pm[x.id] = { nom: String(x.name || '').trim(), cod: String(x.cod || '').trim() });
+          entradas.forEach(e => { if (e.location_id && pm[e.location_id]) locEnt[e.id] = pm[e.location_id]; });
+        }
+      } catch (e) { /* sin almacén de entrada */ }
+
       // 3) Agrupar por SKU (el Excel puede repetir un SKU en varias filas; el ERP en varias entradas)
       const xl = {}, erp = {};
       filas.forEach(f => {
         const k = normSku(f.sku); if (!k) return;
-        const c = Number(f.cantidad) || 0, x = xl[k] = xl[k] || { cant: 0, valSin: 0, valCon: 0, almacen: '' };
-        x.cant += c; x.valSin += c * (Number(f.costo) || 0); x.valCon += c * (Number(f.costo_con) || 0);
+        const c = Number(f.cantidad) || 0, x = xl[k] = xl[k] || { cant: 0, valSin: 0, valCon: 0, valExw: 0, almacen: '', almacenNom: '' };
+        x.cant += c; x.valSin += c * (Number(f.costo) || 0); x.valCon += c * (Number(f.costo_con) || 0); x.valExw += c * (Number(f.exw) || 0);
+        if (f.almacen_nombre) x.almacenNom = String(f.almacen_nombre).trim();
         if (f.almacen) x.almacen = String(f.almacen).trim();
       });
       lin.forEach(l => {
-        const k = normSku(l.sku), c = Number(l.cantidad) || 0, e = erp[k] = erp[k] || { cant: 0, val: 0, valSin: 0, cantSin: 0, sinCosto: 0, almacenes: new Set(), entradas: new Set() };
+        const k = normSku(l.sku), c = Number(l.cantidad) || 0, e = erp[k] = erp[k] || { cant: 0, val: 0, valSin: 0, cantSin: 0, valExw: 0, cantExw: 0, sinCosto: 0, almacenes: new Set(), entradas: new Set() };
         e.cant += c; if (l.costo == null || +l.costo === 0) e.sinCosto += c; else e.val += c * Number(l.costo);
         if (l.costo_sin != null && +l.costo_sin !== 0) { e.valSin += c * Number(l.costo_sin); e.cantSin += c; }
+        if (l.exw != null && l.exw !== '') { e.valExw += c * Number(l.exw); e.cantExw += c; }
+        // Almacén: el del movimiento; si el movimiento no lo guarda, el de la entrada.
+        if (!(l.almacen_cod || l.almacen)) { const L = locEnt[l.entrada]; if (L) { if (L.cod) e.almacenes.add(L.cod); if (L.nom) e.almacenes.add(L.nom); } }
         if (l.almacen_cod || l.almacen) e.almacenes.add(String(l.almacen_cod || l.almacen).trim());
         e.entradas.add(l.entrada);
       });
@@ -516,14 +533,21 @@ module.exports = function registrarImportacion({
           const cErp = e.val / conCosto;
           const cErpSin = e.cantSin ? e.valSin / e.cantSin : null;
           const pct = (a, bb) => bb ? ((a / bb - 1) * 100).toFixed(1) + '%' : '—';
+          // Se confirman AMBOS por separado: sin IGV ↔ cost_price_without_refund, con IGV ↔ cost_price.
           if (cErpSin != null) {
             if (!tolCosto(cErpSin, cSin)) prob.push({ tipo: 'costo', texto: `Costo sin IGV: Excel S/ ${r2(cSin)} · ERP S/ ${r2(cErpSin)} (${pct(cErpSin, cSin)})` });
-            if (cCon && !tolCosto(cErp, cCon) && !tolCosto(cErp, cSin)) prob.push({ tipo: 'costo', texto: `Costo con IGV: Excel S/ ${r2(cCon)} · ERP S/ ${r2(cErp)} (${pct(cErp, cCon)})` });
-          } else if (!tolCosto(cErp, cSin) && !(cCon && tolCosto(cErp, cCon))) {
-            prob.push({ tipo: 'costo', texto: `Costo unitario: Excel S/ ${r2(cSin)} sin IGV / S/ ${r2(cCon)} con IGV · ERP S/ ${r2(cErp)}` });
+          } else if (cb.has('cost_price_without_refund')) {
+            prob.push({ tipo: 'costo', texto: `Costo sin IGV: vacío en el ERP (Excel S/ ${r2(cSin)})` });
           }
+          if (cCon && !tolCosto(cErp, cCon)) prob.push({ tipo: 'costo', texto: `Costo con IGV: Excel S/ ${r2(cCon)} · ERP S/ ${r2(cErp)} (${pct(cErp, cCon)})` });
         }
-        if (x.almacen && e.almacenes.size && ![...e.almacenes].some(a => a.toUpperCase() === x.almacen.toUpperCase()))
+        // Precio EXW unitario (moneda de la factura)
+        if (cb.has('unit_price_foreign') && x.cant) {
+          const exX = x.valExw / x.cant, exE = e.cantExw ? e.valExw / e.cantExw : null;
+          if (exE == null) prob.push({ tipo: 'exw', texto: `Precio EXW: vacío en el ERP (Excel ${r2(exX)})` });
+          else if (!tolCosto(exE, exX)) prob.push({ tipo: 'exw', texto: `Precio EXW: Excel ${r2(exX)} · ERP ${r2(exE)}` });
+        }
+        if (x.almacen && e.almacenes.size && ![...e.almacenes].some(a => [x.almacen, x.almacenNom].filter(Boolean).some(z => a.toUpperCase() === z.toUpperCase())))
           prob.push({ tipo: 'almacen', texto: `Almacén: Excel ${x.almacen} · ERP ${[...e.almacenes].join(', ')}` });
         if (prob.length) prob.forEach(p => difs.push({ sku: k, ...p }));
         else okN++;
@@ -535,10 +559,52 @@ module.exports = function registrarImportacion({
         avisos.push(`N° de documento en el ERP (${docs.join(', ')}) distinto a la factura del Excel (${factura})`);
       if (factura && !docs.length) avisos.push('La entrada del ERP no tiene N° de documento');
       if (entradas.length > 1) avisos.push(`Hay ${entradas.length} entradas en el ERP con esta referencia (#${entradas.map(e => e.id).join(', #')}): revisa si se subió dos veces`);
+      // 5) CABECERA: empresa, proveedor, almacén, moneda, tipo de cambio y costos de la entrada
+      const cab = b.cabecera || {};
+      try {
+        const e0 = entradas[0], CAB = 'CABECERA';
+        const dif = t => difs.push({ sku: CAB, tipo: 'cabecera', texto: t });
+        const nNum = v => Number(String(v == null ? '' : v).replace(/,/g, '')) || 0;
+        const tolM = (a, bb) => Math.abs(a - bb) <= Math.max(0.05, Math.abs(bb) * 0.005);
+        const partyTxt = async id => { if (!id) return ''; const [p] = await prodPool.query('SELECT * FROM parties WHERE id = ?', [id]); return p[0] ? JSON.stringify(p[0]).toUpperCase() : ''; };
+        if (cab.empresa && 'company_id' in e0) {
+          const t = await partyTxt(e0.company_id);
+          // Solo si la empresa del ERP guarda su RUC (algún número largo); si no, no se puede comparar.
+          if (/\d{8,}/.test(t) && !t.includes(String(cab.empresa).toUpperCase())) dif(`Empresa: Excel RUC ${cab.empresa} · ERP empresa #${e0.company_id || '—'}`);
+        }
+        const colProv = ['supplier_id', 'provider_id', 'party_id'].find(c => c in e0);
+        if (cab.proveedor && colProv) {
+          const t = await partyTxt(e0[colProv]);
+          if (!t.includes(String(cab.proveedor).toUpperCase())) dif(`Proveedor: Excel ${cab.proveedor} · ERP proveedor #${e0[colProv] || '—'}`);
+        }
+        if ((cab.destino || cab.almacen_nombre) && 'location_id' in e0) {
+          const L = locEnt[e0.id] || {};
+          const ok = [L.cod, L.nom].filter(Boolean).some(a => [cab.destino, cab.almacen_nombre].filter(Boolean).some(z => a.toUpperCase() === String(z).toUpperCase()));
+          if (!ok) dif(`Almacén destino: Excel ${[cab.destino, cab.almacen_nombre].filter(Boolean).join(' ')} · ERP ${[L.cod, L.nom].filter(Boolean).join(' ') || '—'}`);
+        }
+        if (cab.moneda && 'currency_id' in e0) {
+          let t = '', nomMon = '';
+          if (e0.currency_id) { try { const [c] = await prodPool.query('SELECT * FROM catalog_items WHERE id = ?', [e0.currency_id]); if (c[0]) { t = JSON.stringify(c[0]).toUpperCase(); nomMon = c[0].name || c[0].code || ''; } } catch (e) {} }
+          const M = String(cab.moneda).toUpperCase();
+          const re = M === 'USD' ? /D[OÓ]LAR|USD/ : M === 'EUR' ? /EURO|EUR/ : M === 'PEN' ? /SOL|PEN/ : null;
+          if (re && !re.test(t)) dif(`Moneda: Excel ${M} · ERP ${nomMon || (e0.currency_id ? '#' + e0.currency_id : '—')}`);
+        }
+        if (cab.tc != null && cab.tc !== '' && 'exchange_rate' in e0 && Math.abs(nNum(e0.exchange_rate) - nNum(cab.tc)) > 0.0005)
+          dif(`Tipo de cambio: Excel ${cab.tc} · ERP ${e0.exchange_rate == null ? '—' : e0.exchange_rate}`);
+        const sumE = col => entradas.reduce((a, e) => a + nNum(e[col]), 0);
+        [['origin_shipping', 'costo_logistico', 'Costo en Origen (costo_logistico)'],
+         ['logistics_cost', 'costo_envio_origen', 'Envío en Origen (costo_envio_origen)'],
+         ['deductible_tax', 'impuesto_deducible', 'IGV Deducible (impuesto_deducible)'],
+         ['non_deductible_tax', 'impuesto_no_deducible', 'Imp. No Deducible (impuesto_no_deducible1)']].forEach(([col, k, nom]) => {
+          if (!(col in e0) || cab[k] == null || cab[k] === '') return;
+          const a = sumE(col), x = nNum(cab[k]);
+          if (!tolM(a, x)) dif(`${nom}: Excel S/ ${r2(x)} · ERP S/ ${r2(a)}`);
+        });
+      } catch (e) { avisos.push('No se pudo revisar la cabecera: ' + e.message); }
       const totXl = Object.values(xl).reduce((a, x) => a + x.valSin, 0), totErp = Object.values(erp).reduce((a, e) => a + e.val, 0);
       res.json({ encontrada: true, por, entradas: entradas.map(e => ({ id: e.id, ref: e.ref || '', doc: e.doc || '', codigo: e.codigo || '' })),
         skus_excel: Object.keys(xl).length, skus_erp: Object.keys(erp).length, ok: okN, diferencias: difs, avisos,
-        total_excel: r2(totXl), total_erp: r2(totErp), almacen_en_erp: !!colLoc });
+        total_excel: r2(totXl), total_erp: r2(totErp), almacen_en_erp: !!colLoc || Object.keys(locEnt).length > 0, version: 2 });
     } catch (e) {
       console.error('[importacion] erp-verificar', e.message);
       res.status(500).json({ error: 'No se pudo revisar el ERP: ' + e.message });

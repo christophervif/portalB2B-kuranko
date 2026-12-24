@@ -1601,7 +1601,7 @@ function renderSavedList(){
   visibles.sort((a,b)=>{const x=clave(a),y=clave(b);return ordenNuevas?(x<y?1:x>y?-1:0):(x<y?-1:x>y?1:0);});
   const bo=$('ordenGuardBtn');if(bo)bo.textContent=ordenNuevas?'↓ Más nuevas arriba':'↑ Más antiguas arriba';
   if(!visibles.length){box.innerHTML='<div class="hint">Aún no hay importaciones guardadas.</div>';return;}
-  box.innerHTML='<div class="tw"><table class="tbl-saved"><colgroup><col style="width:30px"><col style="width:64px"><col style="width:10%"><col style="width:8%"><col style="width:9%"><col style="width:10%"><col style="width:7%"><col style="width:6%"><col style="width:6%"><col style="width:5.5%"><col style="width:7%"><col style="width:8.5%"><col style="width:17%"></colgroup><thead><tr><th>#</th><th>Tipo</th><th>Nombre</th><th>Provee-<br>dor</th><th>N°<br>factura</th><th title="Tracking registrado en Seguimiento (courier y N° de guía)">Tracking</th><th class="n" title="Costo total puesto en almacén: FOB + flete + gastos + impuestos no deducibles (costo de inventario, en soles)">Costo<br>total S/</th><th class="n" title="Flete en soles">Flete<br>S/</th><th class="n" title="Costo logístico total puerta a puerta (CIF + origen + locales) en soles">C. logíst.<br>p/p S/</th><th class="n" title="Costo de flete en soles por kilo (flete total en soles ÷ peso total en kg)">Flete/kg<br>S/</th><th title="Fecha en que el almacén confirmó la recepción (si no tiene recepción: fecha en que se guardó)">Recep-<br>ción</th><th title="¿El ingreso ya se subió al sistema de Renzo? (busca la Ref. importación)">ERP</th><th>Acciones</th></tr></thead><tbody>'+
+  box.innerHTML='<div class="tw"><table class="tbl-saved"><colgroup><col style="width:30px"><col style="width:64px"><col style="width:10%"><col style="width:8%"><col style="width:9%"><col style="width:10%"><col style="width:7%"><col style="width:6%"><col style="width:6%"><col style="width:5.5%"><col style="width:7.5%"><col style="width:8.5%"><col style="width:16.5%"></colgroup><thead><tr><th>#</th><th>Tipo</th><th>Nombre</th><th>Provee-<br>dor</th><th>N°<br>factura</th><th title="Tracking registrado en Seguimiento (courier y N° de guía)">Tracking</th><th class="n" title="Costo total puesto en almacén: FOB + flete + gastos + impuestos no deducibles (costo de inventario, en soles)">Costo<br>total S/</th><th class="n" title="Flete en soles">Flete<br>S/</th><th class="n" title="Costo logístico total puerta a puerta (CIF + origen + locales) en soles">C. logíst.<br>p/p S/</th><th class="n" title="Costo de flete en soles por kilo (flete total en soles ÷ peso total en kg)">Flete/kg<br>S/</th><th title="Fecha en que el almacén confirmó la recepción (si no tiene recepción: fecha en que se guardó)">Recep-<br>ción</th><th title="¿El ingreso ya se subió al sistema de Renzo? (busca la Ref. importación)">ERP</th><th>Acciones</th></tr></thead><tbody>'+
     visibles.map(r=>{let R={items:[],totals:{}};try{R=computeImport(r.state);}catch(e){}const tt=R.totals||{};
       const costoTotal=sum((R.items||[]).map(it=>(+it.unitSin||0)*(+it.cantidad||0)));
       // Peso total para el flete/kg: el de los ítems; si están en 0 (courier / RegSerie
@@ -1609,7 +1609,7 @@ function renderSavedList(){
       let kg=sum(((r.state&&r.state.items)||[]).map(it=>+it.peso||0));
       if(!kg){const dua=r.state&&r.state.dua;if(dua){kg=(+_dnum(dua.header&&dua.header['Peso Bruto KG']))||sum((dua.series||[]).map(s=>+_dnum(s['PESO BRUTO KG'])))||sum((dua.series||[]).map(s=>+(s.peso)||0));}}
       const fleteKg=(kg>0)?((+tt.costoFleteSoles||0)/kg):null;
-      return `<tr data-id="${esc(r.id)}"><td>${r.n}</td><td>${esc(r.tipo)}${r.tipo==='Compra'?' <span class="badge b-exact">real</span>':' <span class="badge b-rev">teórico</span>'}</td><td>${esc(r.nombre)}</td><td>${esc((r.meta.proveedorNombre||r.meta.proveedor||'').split('(')[0])}</td><td class="nm">${esc(r.meta.invoice||'—')}</td><td class="trk-cell" data-id="${esc(r.id)}"><span class="hint">…</span></td><td class="n">${n2(costoTotal)}</td><td class="n">${n2(tt.costoFleteSoles)}</td><td class="n">${n2(tt.costoLogisticoTotal)}</td><td class="n" title="${kg>0?('flete '+n2(tt.costoFleteSoles)+' S/ ÷ '+n2(kg)+' kg (bruto)'):'sin peso registrado'}">${fleteKg==null?'—':n2(fleteKg)}</td><td class="nm recep-cell" data-id="${esc(r.id)}" title="Guardada ${esc(r.savedAt)}">${esc(r.savedAt)}</td>
+      return `<tr data-id="${esc(r.id)}"><td>${r.n}</td><td>${esc(r.tipo)}${r.tipo==='Compra'?' <span class="badge b-exact">real</span>':' <span class="badge b-rev">teórico</span>'}</td><td>${esc(r.nombre)}</td><td>${esc((r.meta.proveedorNombre||r.meta.proveedor||'').split('(')[0])}</td><td class="nm">${esc(r.meta.invoice||'—')}</td><td class="trk-cell" data-id="${esc(r.id)}"><span class="hint">…</span></td><td class="n">${n2(costoTotal)}</td><td class="n">${n2(tt.costoFleteSoles)}</td><td class="n">${n2(tt.costoLogisticoTotal)}</td><td class="n" title="${kg>0?('flete '+n2(tt.costoFleteSoles)+' S/ ÷ '+n2(kg)+' kg (bruto)'):'sin peso registrado'}">${fleteKg==null?'—':n2(fleteKg)}</td><td class="nm recep-cell" style="white-space:nowrap" data-id="${esc(r.id)}" title="Guardada ${esc(r.savedAt)}">${esc(r.savedAt)}</td>
       <td class="nm"><span class="erp-chk" data-id="${esc(r.id)}" data-refs="${esc(_refCands(r).join('|'))}"><span class="hint">…</span></span></td>
       <td class="acc"><div class="accw"><button class="btn-sm" onclick="cargarImportacion('${r.id}')">Cargar</button> <button class="btn-sm" onclick="exportImportExcel('${r.id}')">Excel</button> <button class="btn-sm" onclick="exportIngresoSaved('${r.id}')">Ingreso</button> <button class="btn-sm" style="background:#2563eb;color:#fff" title="Copia los datos del ingreso para llenar la Entrada de Stock en la ERP con el marcador «Llenar en ERP»" onclick="copiarParaErp('${r.id}')">📋 ERP</button> ${(r.state&&r.state.dua&&((r.state.dua.series&&r.state.dua.series.length)||r.state.dua.header))?`<button class="btn-sm" onclick="exportDuaSaved('${r.id}')">DUA</button> `:''}<button class="btn-sm" onclick="exportImportPDF('${r.id}')">PDF</button> ${esMaestroImp()?`<button class="btn-sm" style="border-color:#f59e0b;color:#b45309" title="Corregir un error (p. ej. un SKU mal asignado) en una importación ya subida: primero anula el ingreso en la ERP" onclick="corregirImportacion('${r.id}')">↩ Corregir</button> `:''}<span class="btn-del" onclick="eliminarImportacion('${r.id}')">✕</span></div></td></tr>`;}).join('')+'</tbody></table></div>'
       +'<div class="actions" style="margin-top:8px"><button class="btn-sm" onclick="exportResumenGeneral()">⬇ Exportar tabla general (resumen + detalle)</button></div>';
@@ -1743,11 +1743,13 @@ function _erpPinta(s){
     if(rec&&rec.erpVerif&&Array.isArray(rec.erpVerif.entradas)&&rec.erpVerif.entradas.length&&!rec.erpVerif.entradas.map(String).includes(String(hit.entry_id))){
       delete rec.erpVerif;_erpRevisadas.delete(rec.id);persistOne(rec);
     }
+    // Revisión hecha con reglas anteriores (sin cabecera/EXW/almacén completo): se vuelve a revisar.
+    if(rec&&rec.erpVerif&&rec.erpVerif.v!==ERP_VERIF_V){delete rec.erpVerif;_erpRevisadas.delete(rec.id);}
     const v=rec&&rec.erpVerif;
     const base='display:inline-block;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:800;';
     const tt='Registrada en el ERP (ingreso #'+esc(hit.entry_id)+')';
     if(rec&&rec.corrigiendo) s.innerHTML='<span style="'+base+'background:#f59e0b;color:#111" title="Marcada para corrección el '+esc(rec.corrigiendo)+': el ingreso anterior se anuló en la ERP. Al guardar la versión corregida se reemplaza.">↩ En corrección</span>';
-    else if(v&&v.ok) s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff" title="'+tt+'. Revisada '+esc(v.at||'')+': productos, cantidades y costos iguales al Excel «Ingreso».">✓ Subida y coincide</span>';
+    else if(v&&v.ok) s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff" title="'+tt+'. Revisada '+esc(v.at||'')+': cabecera (empresa, proveedor, almacén, moneda, T.C., costos) y por producto cantidad, EXW, costo sin y con IGV y almacén, iguales al Excel «Ingreso».">✓ Subida y coincide</span>';
     else if(v&&v.ok===false) s.innerHTML='<span style="'+base+'background:#dc2626;color:#fff;cursor:pointer" title="'+tt+'. Clic para ver las diferencias con el Excel «Ingreso»." onclick="verificarErp(\''+esc(s.dataset.id)+'\')">⚠ Subida · '+v.n+' dif.</span>';
     else{ s.innerHTML='<span style="'+base+'background:#16a34a;color:#fff;opacity:.75" title="'+tt+'. Revisando contra el Excel «Ingreso»…">✓ Subida · revisando…</span>'; if(rec)_erpVerifEncolar(rec); }
   }
@@ -2097,13 +2099,23 @@ async function _descargarIngreso(aoa,filename){
 }
 function descargarIngresoLive(){if(!lastIngreso){alert('Primero pulsa Calcular.');return;}_descargarIngreso(lastIngreso.aoa.map((row,ri)=>ri===0?row:row.map(_num)),_fname('IngresoStock-'+lastIngreso.nombre)+'.xlsx');}
 // ── ¿Lo que se subió al ERP coincide con el Excel «Ingreso»? ──
+const ERP_VERIF_V=2; // versión de las reglas de revisión ERP vs Excel (al subirla, todo se revisa de nuevo)
 function _filasIngreso(rec){
   const r=computeImport(rec.state),m=rec.meta||{},rp=(rec.state&&rec.state.recep)||{};
   const ctx={fecha:'',tc:rec.state.tc.fact,impCode:m.codigo||'',numDoc:m.invoice||'',prov:m.proveedor||'',empresa:m.empresa||'',N:m.numImp||'',
     destino:rp.destino||'',almacenNombre:rp.almacenNombre||'',recibidas:rp.recibidas||null};
   const H=_ingresoHead(),ix=k=>H.indexOf(k),num=v=>Number(String(v==null?'':v).replace(/,/g,''))||0;
-  return _ingresoRows(r,ctx).map(row=>({sku:row[ix('Código')],cantidad:num(row[ix('Cantidad')]),almacen:row[ix('destino')],
-    costo:num(row[ix('Costo real sin impuesto deducible soles UNITARIO')]),costo_con:num(row[ix('Costo real soles UNITARIO')])}));
+  return _ingresoRows(r,ctx).map(row=>({sku:row[ix('Código')],cantidad:num(row[ix('Cantidad')]),almacen:row[ix('destino')],almacen_nombre:row[ix('almacen_nombre')],
+    exw:num(row[ix('Precio EXW')]),costo:num(row[ix('Costo real sin impuesto deducible soles UNITARIO')]),costo_con:num(row[ix('Costo real soles UNITARIO')])}));
+}
+// Cabecera del Excel «Ingreso» (lo que va arriba en la entrada de la ERP)
+function _cabeceraIngreso(rec){
+  const r=computeImport(rec.state),m=rec.meta||{},rp=(rec.state&&rec.state.recep)||{};
+  const ctx={fecha:'',tc:rec.state.tc.fact,impCode:m.codigo||'',numDoc:m.invoice||'',prov:m.proveedor||'',empresa:m.empresa||'',N:m.numImp||'',
+    destino:rp.destino||'',almacenNombre:rp.almacenNombre||'',recibidas:rp.recibidas||null};
+  const H=_ingresoHead(),ix=k=>H.indexOf(k),f=_ingresoRows(r,ctx)[0]||[];
+  return {moneda:f[ix('moneda')],tc:f[ix('tipo_cambio')],destino:f[ix('destino')],almacen_nombre:f[ix('almacen_nombre')],proveedor:f[ix('proveedor')],empresa:f[ix('empresa')],
+    costo_logistico:f[ix('costo_logistico')],costo_envio_origen:f[ix('costo_envio_origen')],impuesto_deducible:f[ix('impuesto_deducible')],impuesto_no_deducible:f[ix('impuesto_no_deducible1')]};
 }
 // Revisión automática ERP vs Excel para las importaciones subidas (en cola, de a una).
 // "Coincide" se guarda en la importación (rec.erpVerif) y ya no se vuelve a revisar;
@@ -2120,7 +2132,7 @@ async function _erpVerifCorrer(){
         const d=await _erpVerifDatos(rec);
         if(d&&d.encontrada){
           const n=d.diferencias.length+(d.avisos||[]).length;
-          rec.erpVerif={ok:n===0,n,at:new Date().toLocaleString('es-PE',{timeZone:'America/Lima'}),entradas:d.entradas.map(e=>e.id)};
+          rec.erpVerif={v:ERP_VERIF_V,ok:n===0,n,at:new Date().toLocaleString('es-PE',{timeZone:'America/Lima'}),entradas:d.entradas.map(e=>e.id)};
           if(n===0)persistOne(rec); // queda guardado: no se vuelve a revisar
         }
       }catch(e){ console.warn('[ERP] verificación',id,e.message); }
@@ -2130,7 +2142,7 @@ async function _erpVerifCorrer(){
 }
 async function _erpVerifDatos(rec){
   const filas=_filasIngreso(rec);
-  const r=await fetch(API+'/erp-verificar',{method:'POST',headers:_authHeaders(true),body:JSON.stringify({refs:_refCands(rec),factura:(rec.meta&&rec.meta.invoice)||'',filas})});
+  const r=await fetch(API+'/erp-verificar',{method:'POST',headers:_authHeaders(true),body:JSON.stringify({refs:_refCands(rec),factura:(rec.meta&&rec.meta.invoice)||'',filas,cabecera:_cabeceraIngreso(rec)})});
   const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('API '+r.status));
   return d;
 }
@@ -2146,7 +2158,7 @@ async function verificarErp(id){
   if(!d.encontrada){box.innerHTML=`<div class="card">${tit}<div style="margin-top:6px">⏳ Aún no encuentro esta importación en el ERP (ni por Ref. importación ${esc((d.refs||[]).join(', '))} ni por la factura ${esc(d.factura||'—')}).</div></div>`;return;}
   const n=d.diferencias.length+(d.avisos||[]).length;
   const cab=n?`<div style="margin-top:6px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:8px 10px;color:#991b1b;font-weight:700">⚠ Hay ${d.diferencias.length} diferencia(s)${(d.avisos||[]).length?' y '+d.avisos.length+' aviso(s)':''} entre el ERP y el Excel</div>`
-    :`<div style="margin-top:6px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;color:#166534;font-weight:700">✓ Todo coincide: ${d.ok} producto(s) con la misma cantidad, costo${d.almacen_en_erp?' y almacén':''}</div>`;
+    :`<div style="margin-top:6px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;color:#166534;font-weight:700">✓ Todo coincide: cabecera (empresa, proveedor, almacén, moneda, T.C. y costos) y ${d.ok} producto(s) con la misma cantidad, EXW, costo sin y con IGV${d.almacen_en_erp?' y almacén':''}</div>`;
   const ent=d.entradas.map(e=>'#'+e.id+(e.doc?' · doc '+esc(e.doc):'')).join(' · ');
   const avisos=(d.avisos||[]).map(a=>`<div style="margin-top:4px">⚠ ${esc(a)}</div>`).join('');
   const filasHtml=d.diferencias.map(x=>`<tr><td class="sku">${esc(x.sku)}</td><td>${esc(descSistema(x.sku)||'')}</td><td>${esc(x.texto)}</td></tr>`).join('');

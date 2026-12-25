@@ -188,10 +188,32 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
         )`);
       // Para tarjetas: monto = deuda total anotada; por_pagar = lo que vence en el
       // próximo pago (estado de cuenta) y fecha_pago = cuándo vence
-      for (const col of ['por_pagar DECIMAL(14,2) NULL', 'fecha_pago DATE NULL']) {
+      // monto_usd / por_pagar_usd: parte en dólares (cuentas en US$ y tarjetas bimoneda).
+      // En cuentas en dólares, monto = 0 y el saldo va en monto_usd. Se convierte a soles
+      // al leerlo, con el tipo de cambio del día (ultimosSaldos).
+      for (const col of ['por_pagar DECIMAL(14,2) NULL', 'fecha_pago DATE NULL', 'monto_usd DECIMAL(14,2) NULL', 'por_pagar_usd DECIMAL(14,2) NULL']) {
         try { await portalPool.query(`ALTER TABLE gas_saldos ADD COLUMN ${col}`); }
         catch (e) { if (e.code !== 'ER_DUP_FIELDNAME') throw e; }
       }
+      // Tipo de cambio del día (BCRP), moneda de cada cuenta y movimientos entre cuentas
+      await portalPool.query(`CREATE TABLE IF NOT EXISTS gas_tc (fecha DATE PRIMARY KEY, valor DECIMAL(8,4) NOT NULL, fuente VARCHAR(20) NOT NULL DEFAULT '')`);
+      await portalPool.query(`CREATE TABLE IF NOT EXISTS gas_cuenta_cfg (cuenta_ref VARCHAR(20) PRIMARY KEY, moneda CHAR(3) NOT NULL DEFAULT 'PEN')`);
+      await portalPool.query(`
+        CREATE TABLE IF NOT EXISTS gas_movimientos (
+          id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+          fecha DATE NOT NULL,
+          de_ref VARCHAR(20) NOT NULL,
+          a_ref VARCHAR(20) NOT NULL,
+          monto DECIMAL(14,2) NOT NULL,
+          moneda CHAR(3) NOT NULL DEFAULT 'PEN',
+          monto_pen DECIMAL(14,2) NOT NULL,
+          prestamo TINYINT(1) NOT NULL DEFAULT 0,
+          nota VARCHAR(200) NOT NULL DEFAULT '',
+          creado_por VARCHAR(60) NOT NULL DEFAULT '',
+          creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          borrado_en DATETIME NULL,
+          INDEX (fecha), INDEX (de_ref), INDEX (a_ref)
+        )`);
       // Con qué se pagó cada entrada de mercadería del ERP (contado o tarjeta)
       await portalPool.query(`
         CREATE TABLE IF NOT EXISTS gas_entrada_pago (
@@ -246,10 +268,12 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
     } catch (e) { /* si el ERP no responde, al menos las cuentas propias */ }
     const [propias] = await portalPool.query(
       `SELECT id, nombre, company_id, tipo, activo, limite, corte_dia, pago_meses FROM gas_cuentas ${incluirInactivas ? '' : 'WHERE activo = 1'} ORDER BY company_id, nombre`);
+    const [cfg] = await portalPool.query(`SELECT cuenta_ref, moneda FROM gas_cuenta_cfg`);
+    const mon = Object.fromEntries(cfg.map(r => [r.cuenta_ref, r.moneda]));
     return [...erp, ...propias.map(r => ({ ref: 'gc:' + r.id, id: r.id, tipo: r.tipo, origen: 'portal',
       nombre: r.nombre, company_id: +r.company_id, activo: +r.activo,
       ...(r.tipo === 'tarjeta' ? { limite: r.limite == null ? null : +r.limite, corte_dia: r.corte_dia == null ? 11 : +r.corte_dia,
-        pago_meses: r.pago_meses == null ? 0 : +r.pago_meses } : {}) }))];
+        pago_meses: r.pago_meses == null ? 0 : +r.pago_meses } : {}) }))].map(c => ({ ...c, moneda: c.tipo === 'tarjeta' ? 'PEN' : (mon[c.ref] || 'PEN') }));
   }
 
   app.get('/api/gastos/opciones', authAdmin, mGas, async (req, res) => {
@@ -640,14 +664,16 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
       await prepararTablas();
       const cuentas = await listarCuentas(false);
       const [ult] = await portalPool.query(`
-        SELECT s.cuenta_ref, DATE_FORMAT(s.fecha, '%Y-%m-%d') AS fecha, s.monto, s.por_pagar, DATE_FORMAT(s.fecha_pago, '%Y-%m-%d') AS fecha_pago FROM gas_saldos s
+        SELECT s.cuenta_ref, DATE_FORMAT(s.fecha, '%Y-%m-%d') AS fecha, s.monto, s.por_pagar, DATE_FORMAT(s.fecha_pago, '%Y-%m-%d') AS fecha_pago,
+          s.monto_usd, s.por_pagar_usd FROM gas_saldos s
         JOIN (SELECT cuenta_ref, MAX(fecha) AS f FROM gas_saldos GROUP BY cuenta_ref) m ON m.cuenta_ref = s.cuenta_ref AND m.f = s.fecha`);
       const [hist] = await portalPool.query(`
         SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, company_id, SUM(monto) AS total, COUNT(*) AS cuentas
         FROM gas_saldos WHERE fecha_pago IS NULL AND por_pagar IS NULL GROUP BY fecha, company_id ORDER BY fecha DESC LIMIT 40`);
       const u = Object.fromEntries(ult.map(r => [r.cuenta_ref, { fecha: r.fecha, monto: +r.monto,
-        por_pagar: r.por_pagar == null ? null : +r.por_pagar, fecha_pago: r.fecha_pago }]));
-      res.json({ cuentas: cuentas.map(c => ({ ...c, ultimo: u[c.ref] || null })),
+        por_pagar: r.por_pagar == null ? null : +r.por_pagar, fecha_pago: r.fecha_pago,
+        monto_usd: r.monto_usd == null ? null : +r.monto_usd, por_pagar_usd: r.por_pagar_usd == null ? null : +r.por_pagar_usd }]));
+      res.json({ cuentas: cuentas.map(c => ({ ...c, ultimo: u[c.ref] || null })), tipo_cambio: await tipoCambio().catch(() => null),
         historial: hist.map(h => ({ ...h, total: r2(h.total) })) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -662,9 +688,18 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
       let n = 0;
       for (const x of Array.isArray(saldos) ? saldos : []) {
         const c = cuentas.find(k => k.ref === x.cuenta_ref);
-        if (!c || x.monto === '' || x.monto == null || !isFinite(+x.monto)) continue;
-        let porPagar = null, fechaPago = null;
+        const vacio = v => v === '' || v == null || !isFinite(+v);
+        if (!c || (vacio(x.monto) && (c.tipo !== 'tarjeta' || vacio(x.monto_usd)))) continue;
+        let porPagar = null, fechaPago = null, montoUsd = null, porPagarUsd = null;
+        if (c.tipo !== 'tarjeta' && c.moneda === 'USD') { montoUsd = r2(+x.monto); x.monto = 0; }   // cuenta en dólares
         if (c.tipo === 'tarjeta') {
+          // Tarjeta bimoneda: parte en dólares aparte (se convierte al leerla)
+          if (!vacio(x.monto_usd)) {
+            montoUsd = r2(Math.abs(+x.monto_usd));
+            porPagarUsd = vacio(x.por_pagar_usd) ? montoUsd : r2(Math.abs(+x.por_pagar_usd));
+            if (porPagarUsd > montoUsd) return res.status(400).json({ error: `${c.nombre}: el próximo pago en dólares no puede ser mayor que la deuda en dólares` });
+          }
+          if (vacio(x.monto)) x.monto = 0;
           // Deuda de la tarjeta: cuánto vence en el próximo pago y cuándo
           const deuda = r2(Math.abs(+x.monto));
           porPagar = x.por_pagar === '' || x.por_pagar == null ? deuda : r2(Math.abs(+x.por_pagar));
@@ -673,10 +708,10 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
           if (fechaPago < fecha) return res.status(400).json({ error: `${c.nombre}: la fecha del próximo pago no puede ser anterior a la fecha del saldo` });
           x.monto = deuda;
         }
-        await portalPool.query(`INSERT INTO gas_saldos (fecha, cuenta_ref, company_id, monto, por_pagar, fecha_pago, creado_por) VALUES (?, ?, ?, ?, ?, ?, ?)
+        await portalPool.query(`INSERT INTO gas_saldos (fecha, cuenta_ref, company_id, monto, por_pagar, fecha_pago, monto_usd, por_pagar_usd, creado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE monto = VALUES(monto), por_pagar = VALUES(por_pagar), fecha_pago = VALUES(fecha_pago),
-            company_id = VALUES(company_id), creado_por = VALUES(creado_por)`,
-          [fecha, c.ref, c.company_id, r2(x.monto), porPagar, fechaPago, usuarioDe(req)]);
+            monto_usd = VALUES(monto_usd), por_pagar_usd = VALUES(por_pagar_usd), company_id = VALUES(company_id), creado_por = VALUES(creado_por)`,
+          [fecha, c.ref, c.company_id, r2(x.monto), porPagar, fechaPago, montoUsd, porPagarUsd, usuarioDe(req)]);
         n++;
       }
       if (!n) return res.status(400).json({ error: 'Pon el saldo de al menos una cuenta' });
@@ -706,11 +741,50 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
     });
     return { tarjetas, tRefs, deudaTarjeta, cargos };
   }
+  // ── Tipo de cambio del día: BCRP (venta interbancaria, serie PD04640PD), guardado en
+  // gas_tc. Si el BCRP no responde: el último guardado; si no hay, el último usado en un gasto.
+  let _tc = null, _tcAt = 0;
+  async function tipoCambio() {
+    if (_tc && Date.now() - _tcAt < 6 * 3600e3 && _tc.fecha === hoyLima()) return _tc;
+    await prepararTablas();
+    const hoy = hoyLima();
+    const [[g]] = await portalPool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, valor, fuente FROM gas_tc ORDER BY fecha DESC LIMIT 1`);
+    if (g && g.fecha === hoy) { _tc = { valor: +g.valor, fecha: g.fecha, fuente: g.fuente }; _tcAt = Date.now(); return _tc; }
+    try {
+      const ini = new Date(Date.parse(hoy + 'T00:00:00Z') - 15 * 864e5).toISOString().slice(0, 10);
+      const r = await fetch(`https://estadisticas.bcrp.gob.pe/estadisticas/series/api/PD04640PD/json/${ini}/${hoy}`, { signal: AbortSignal.timeout(8000) });
+      const j = await r.json();
+      const vals = (j.periods || []).map(p => parseFloat((p.values || [])[0])).filter(v => isFinite(v) && v > 2 && v < 10);
+      if (vals.length) {
+        const v = vals[vals.length - 1];
+        await portalPool.query(`INSERT INTO gas_tc (fecha, valor, fuente) VALUES (?, ?, 'BCRP') ON DUPLICATE KEY UPDATE valor = VALUES(valor), fuente = VALUES(fuente)`, [hoy, v]);
+        _tc = { valor: v, fecha: hoy, fuente: 'BCRP' }; _tcAt = Date.now(); return _tc;
+      }
+    } catch (e) { /* sin conexión al BCRP: se usa el último conocido */ }
+    if (g) { _tc = { valor: +g.valor, fecha: g.fecha, fuente: g.fuente + ' (último disponible)' }; _tcAt = Date.now(); return _tc; }
+    const [[x]] = await portalPool.query(`SELECT tipo_cambio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha FROM gas_gastos WHERE borrado_en IS NULL AND moneda = 'USD' AND tipo_cambio > 0 ORDER BY fecha DESC, id DESC LIMIT 1`);
+    _tc = x ? { valor: +x.tipo_cambio, fecha: x.fecha, fuente: 'último gasto en dólares' } : null; _tcAt = Date.now();
+    return _tc;
+  }
+  const tcNumero = async () => { const t = await tipoCambio().catch(() => null); return t ? t.valor : null; };
+  app.get('/api/gastos/tipo-cambio', authAdmin, mGas, async (req, res) => {
+    try { res.json(await tipoCambio() || { valor: null }); } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   async function ultimosSaldos(hoy) {
     const [ult] = await portalPool.query(`
-      SELECT s.cuenta_ref, DATE_FORMAT(s.fecha, '%Y-%m-%d') AS fecha, s.monto, s.por_pagar, DATE_FORMAT(s.fecha_pago, '%Y-%m-%d') AS fecha_pago FROM gas_saldos s
+      SELECT s.cuenta_ref, DATE_FORMAT(s.fecha, '%Y-%m-%d') AS fecha, s.monto, s.por_pagar, DATE_FORMAT(s.fecha_pago, '%Y-%m-%d') AS fecha_pago,
+        s.monto_usd, s.por_pagar_usd FROM gas_saldos s
       JOIN (SELECT cuenta_ref, MAX(fecha) AS f FROM gas_saldos WHERE fecha <= ? GROUP BY cuenta_ref) m ON m.cuenta_ref = s.cuenta_ref AND m.f = s.fecha`, [hoy]);
-    return ult;
+    // La parte en dólares se pasa a soles con el tipo de cambio del día
+    if (!ult.some(u => u.monto_usd != null)) return ult;
+    const tc = await tcNumero() || 0;
+    return ult.map(u => {
+      if (u.monto_usd == null) return u;
+      const usd = +u.monto_usd, pen = +u.monto;
+      const ppPen = u.por_pagar == null ? pen : +u.por_pagar, ppUsd = u.por_pagar_usd == null ? usd : +u.por_pagar_usd;
+      return { ...u, monto: r2(pen + usd * tc), por_pagar: u.por_pagar == null && u.por_pagar_usd == null ? null : r2(ppPen + ppUsd * tc), tc };
+    });
   }
 
   // ── El mes en curso, día a día (para Rendimiento) ────────────────────────────
@@ -734,8 +808,7 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
     const desdeCargos = sumarMeses(mes, -3) + '-01';
     const minFoto = ult.reduce((a, r) => r.fecha < a ? r.fecha : a, desdeCargos);
     const [merc, gasT] = await Promise.all([mercaderiaConPago({ desde: minFoto, hasta: fin }), gastosConTarjeta({ desde: minFoto, hasta: fin })]);
-    const [[tc]] = await portalPool.query(`SELECT tipo_cambio FROM gas_gastos WHERE borrado_en IS NULL AND moneda = 'USD' AND tipo_cambio > 0 ORDER BY fecha DESC, id DESC LIMIT 1`);
-    const tcUsd = tc ? +tc.tipo_cambio : null;
+    const tcUsd = await tcNumero();
     const fijosMes = await fijosDelMes({ mes, emp: null });
     const listaEmp = emps.join(',');
 
@@ -847,11 +920,15 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
       const minFoto = ult.reduce((a, r) => r.fecha < a ? r.fecha : a, desdeCargos);
       const [merc, gasT] = await Promise.all([mercaderiaConPago({ desde: minFoto, hasta: finDeMes(sumarMeses(mes, 1)) }),
         gastosConTarjeta({ desde: minFoto, hasta: finDeMes(sumarMeses(mes, 1)) })]);
-      const [[tc]] = await portalPool.query(`SELECT tipo_cambio FROM gas_gastos WHERE borrado_en IS NULL AND moneda = 'USD' AND tipo_cambio > 0 ORDER BY fecha DESC, id DESC LIMIT 1`);
-      const tcUsd = tc ? +tc.tipo_cambio : null;
+      const tcUsd = await tcNumero();
       const [fijosMes, fijosSig] = await Promise.all([fijosDelMes({ mes, emp: null }), fijosDelMes({ mes: sumarMeses(mes, 1), emp: null })]);
       const enSoles = f => f.moneda === 'USD' ? (tcUsd ? f.monto * tcUsd : 0) : f.monto;
+      // Costo MENSUAL de los gastos fijos activos (un anual cuenta 1/12), para los indicadores
+      const [fijosAct] = await portalPool.query(`SELECT company_id, moneda, monto, frecuencia FROM gas_fijos WHERE activo = 1`);
+      const fijoMensual = cid => r2(fijosAct.filter(f => +f.company_id === cid).reduce((a, f) => a + enSoles({ moneda: f.moneda, monto: +f.monto }) / (+f.frecuencia || 1), 0));
 
+      const prestamos = await prestamosEntreEmpresas(cuentas);
+      const tcInfo = await tipoCambio().catch(() => null);
       const out = [];
       for (const cid of emps) {
         const ctas = cuentas.filter(c => c.company_id === cid && c.tipo !== 'tarjeta');
@@ -879,12 +956,18 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
             fijos_total: fijosPendTot, tarjeta: tarjetaEsteMes, total: r2(fijosPendTot + tarjetaEsteMes) },
           por_cobrar: porCobrar, ingreso_dia: ingresoDia, fijos_usd_sin_tc: !tcUsd && fijosMes.fijos.some(f => f.moneda === 'USD'),
           // Para el calendario de pagos: los fijos del mes siguiente
+          fijos_mensual: fijoMensual(cid),
           fijos_siguiente: fijosSig.fijos.filter(f => f.company_id === cid && f.activo && !f.pagado && !tRefs.has(f.cuenta_ref))
             .map(f => ({ nombre: f.nombre, vence: f.vence, monto: r2(enSoles(f)), usd: f.moneda === 'USD' })) };
 
+        r.prestamo_neto = prestamos[cid] || 0;   // + le deben a esta empresa; − esta empresa debe
+        // Flujo del mes (lo mismo que "Este mes" de Rendimiento): entra vs sale
+        try { const mc = await mesEnCurso({ empresa: cid });
+          r.mes_caja = { ingresos: mc.ingresos_hoy, egresos: mc.egresos_hoy, ingresos_cierre: mc.ingresos_cierre, egresos_cierre: mc.egresos_cierre };
+        } catch (e) { r.mes_caja = null; }
         if (fotos.length) {
           // Movimientos desde la foto de CADA cuenta
-          let base = 0, cobros = 0, gastos = 0, efectivoContado = false;
+          let base = 0, cobros = 0, gastos = 0, traspasos = 0, efectivoContado = false;
           for (const { c, f } of fotos) {
             base += +f.monto;
             if (c.origen === 'erp') {
@@ -905,13 +988,18 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
             const [[g]] = await portalPool.query(`SELECT COALESCE(SUM(monto_pen), 0) AS t FROM gas_gastos
               WHERE borrado_en IS NULL AND cuenta_ref = ? AND fecha > ? AND fecha <= ?`, [c.ref, f.fecha, hoy]);
             gastos += +g.t;
+            // Dinero movido desde o hacia esta cuenta (traspasos y préstamos)
+            const [[mv]] = await portalPool.query(`SELECT COALESCE(SUM(CASE WHEN a_ref = ? THEN monto_pen ELSE 0 END), 0) AS entra,
+              COALESCE(SUM(CASE WHEN de_ref = ? THEN monto_pen ELSE 0 END), 0) AS sale FROM gas_movimientos
+              WHERE borrado_en IS NULL AND (a_ref = ? OR de_ref = ?) AND fecha > ? AND fecha <= ?`, [c.ref, c.ref, c.ref, c.ref, f.fecha, hoy]);
+            traspasos += +mv.entra - +mv.sale;
           }
           // Mercadería al contado y pagos de tarjeta desde la foto más antigua de la empresa
           const desdeFoto = fotos.reduce((a, x) => x.f.fecha < a ? x.f.fecha : a, '9999');
           const mercContado = merc.filter(m => m.company_id === cid && m.metodo === 'contado' && m.fecha > desdeFoto && m.fecha <= hoy).reduce((a, m) => a + m.total, 0);
           const pagosTarjeta = cargos.filter(c => c.fecha_pago > desdeFoto && c.fecha_pago < hoy).reduce((a, c) => a + c.monto, 0);
-          const estimado = base + cobros - gastos - mercContado - pagosTarjeta;
-          r.saldo = { fecha_foto: desdeFoto, base: r2(base), cobros: r2(cobros), gastos: r2(gastos), merc_contado: r2(mercContado),
+          const estimado = base + cobros - gastos - mercContado - pagosTarjeta + traspasos;
+          r.saldo = { fecha_foto: desdeFoto, base: r2(base), cobros: r2(cobros), gastos: r2(gastos), merc_contado: r2(mercContado), traspasos: r2(traspasos),
             pagos_tarjeta: r2(pagosTarjeta), estimado: r2(estimado),
             cuentas: fotos.map(({ c, f }) => ({ nombre: c.nombre, fecha: f.fecha, monto: +f.monto })) };
           r.puede_hoy = r2(estimado - r.comprometido.total);
@@ -949,7 +1037,7 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
         });
         out.push(r);
       }
-      res.json({ hoy, empresas: out });
+      res.json({ hoy, empresas: out, tipo_cambio: tcInfo });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
@@ -1205,8 +1293,7 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
       SELECT f.company_id, f.moneda, f.monto, f.frecuencia FROM gas_fijos f
       LEFT JOIN gas_categorias c ON c.id = f.categoria_id
       WHERE f.activo = 1 AND COALESCE(c.en_resultado, 1) = 1 ${fe.replace('g.company_id', 'f.company_id')}`);
-    const [[tc]] = await portalPool.query(`SELECT tipo_cambio FROM gas_gastos WHERE borrado_en IS NULL AND moneda = 'USD' AND tipo_cambio > 0 ORDER BY fecha DESC, id DESC LIMIT 1`);
-    const tcUsd = tc ? +tc.tipo_cambio : null;
+    const tcUsd = await tcNumero();
     const fijosMes = {};
     let sinTc = false;
     fijos.forEach(f => {
@@ -1253,6 +1340,157 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
 
   // Rendimiento recibe solo gastosMensuales desde index.js; se le cuelga mesEnCurso
   // para no tener que tocar index.js (archivo compartido por todos los módulos).
+  // Moneda de una cuenta (bancos y efectivo; las tarjetas son bimoneda)
+  app.post('/api/gastos/cuentas/moneda', authAdmin, mGas, async (req, res) => {
+    try {
+      await prepararTablas();
+      const { cuenta_ref, moneda } = req.body || {};
+      const c = (await listarCuentas(true)).find(k => k.ref === cuenta_ref);
+      if (!c || c.tipo === 'tarjeta') return res.status(400).json({ error: 'Cuenta inválida' });
+      if (!['PEN', 'USD'].includes(moneda)) return res.status(400).json({ error: 'Moneda inválida' });
+      await portalPool.query(`INSERT INTO gas_cuenta_cfg (cuenta_ref, moneda) VALUES (?, ?) ON DUPLICATE KEY UPDATE moneda = VALUES(moneda)`, [cuenta_ref, moneda]);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ── Mover dinero: traspasos entre cuentas y préstamos entre empresas ──────
+  // Un movimiento resta de una cuenta y suma a otra (en soles al tipo de cambio del día
+  // si es en dólares). Si las cuentas son de empresas distintas y se marca "préstamo",
+  // cuenta para el saldo de préstamos: lo que una empresa le debe a la otra.
+  async function prestamosEntreEmpresas(cuentas) {
+    const emp = Object.fromEntries(cuentas.map(c => [c.ref, c.company_id]));
+    const [rows] = await portalPool.query(`SELECT de_ref, a_ref, monto_pen FROM gas_movimientos WHERE borrado_en IS NULL AND prestamo = 1`);
+    const neto = {};   // neto[a] = lo que la empresa a le prestó a la otra (positivo: le deben)
+    rows.forEach(r => { const de = emp[r.de_ref], a = emp[r.a_ref]; if (!de || !a || de === a) return;
+      neto[de] = (neto[de] || 0) + +r.monto_pen; neto[a] = (neto[a] || 0) - +r.monto_pen; });
+    return Object.fromEntries(Object.entries(neto).map(([k, v]) => [k, r2(v)]));
+  }
+  app.get('/api/gastos/movimientos', authAdmin, mGas, async (req, res) => {
+    try {
+      await prepararTablas();
+      const cuentas = await listarCuentas(true);
+      const nom = Object.fromEntries(cuentas.map(c => [c.ref, c]));
+      const [rows] = await portalPool.query(`SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, de_ref, a_ref, monto, moneda, monto_pen, prestamo, nota, creado_por
+        FROM gas_movimientos WHERE borrado_en IS NULL ORDER BY fecha DESC, id DESC LIMIT 100`);
+      res.json({ movimientos: rows.map(r => ({ ...r, monto: +r.monto, monto_pen: +r.monto_pen, prestamo: !!r.prestamo,
+        de: nom[r.de_ref] ? nom[r.de_ref].nombre : r.de_ref, a: nom[r.a_ref] ? nom[r.a_ref].nombre : r.a_ref,
+        de_company: nom[r.de_ref] ? nom[r.de_ref].company_id : null, a_company: nom[r.a_ref] ? nom[r.a_ref].company_id : null })),
+        prestamos: await prestamosEntreEmpresas(cuentas) });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.post('/api/gastos/movimientos', authAdmin, mGas, async (req, res) => {
+    try {
+      await prepararTablas();
+      const b = req.body || {};
+      if (!esFecha(b.fecha) || b.fecha > hoyLima()) return res.status(400).json({ error: 'Fecha inválida' });
+      const cuentas = await listarCuentas(true);
+      const de = cuentas.find(c => c.ref === b.de_ref), a = cuentas.find(c => c.ref === b.a_ref);
+      if (!de || !a) return res.status(400).json({ error: 'Elige la cuenta de origen y la de destino' });
+      if (de.ref === a.ref) return res.status(400).json({ error: 'El origen y el destino son la misma cuenta' });
+      const monto = r2(+b.monto); if (!(monto > 0)) return res.status(400).json({ error: 'Monto inválido' });
+      const moneda = b.moneda === 'USD' ? 'USD' : 'PEN';
+      let montoPen = monto;
+      if (moneda === 'USD') { const tc = await tcNumero(); if (!tc) return res.status(400).json({ error: 'No hay tipo de cambio para convertir los dólares' }); montoPen = r2(monto * tc); }
+      const prestamo = b.prestamo && de.company_id && a.company_id && de.company_id !== a.company_id ? 1 : 0;
+      const [r] = await portalPool.query(`INSERT INTO gas_movimientos SET ?`, [{ fecha: b.fecha, de_ref: de.ref, a_ref: a.ref, monto, moneda, monto_pen: montoPen,
+        prestamo, nota: String(b.nota || '').slice(0, 200), creado_por: usuarioDe(req) }]);
+      res.json({ ok: true, id: r.insertId });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  app.delete('/api/gastos/movimientos/:id', authAdmin, mGas, async (req, res) => {
+    try {
+      await prepararTablas();
+      const [r] = await portalPool.query(`UPDATE gas_movimientos SET borrado_en = NOW() WHERE id = ? AND borrado_en IS NULL`, [+req.params.id]);
+      if (!r.affectedRows) return res.status(404).json({ error: 'No existe' });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ── Leer un estado de cuenta (PDF sin clave, foto o Excel) con IA ──────────
+  // POST /api/gastos/estado-cuenta { archivo_base64, mime, nombre }
+  // Devuelve los números leídos y la cuenta o tarjeta que mejor coincide. NO guarda
+  // nada: la página llena "Actualizar saldos" y la persona revisa y guarda.
+  // Usa GEMINI_API_KEY (la de Importaciones) y, si falla o no está, ANTHROPIC_API_KEY.
+  const PROMPT_ESTADO = `Eres un asistente contable en Perú. Este archivo es un estado de cuenta bancario (cuenta de ahorros/corriente) o de tarjeta de crédito. Devuelve ÚNICAMENTE un objeto JSON con esta forma:
+{"tipo":"tarjeta" o "cuenta","banco":string,"titular":string,"ultimos_digitos":string (últimos 4 dígitos de la cuenta o tarjeta),"moneda":"PEN" o "USD","fecha":"AAAA-MM-DD" (fecha de corte del estado, o fecha del saldo final),"saldo_final":number o null (solo cuentas: saldo disponible/contable al final),"deuda_total":number o null (solo tarjetas: deuda total o saldo total a la fecha de corte, en la moneda indicada),"pago_minimo":number o null,"pago_total_mes":number o null (pago total del mes / pago sin intereses),"fecha_pago":"AAAA-MM-DD" o null (último día de pago),"linea_credito":number o null}
+Si la tarjeta tiene deuda en soles y en dólares, usa la de soles en deuda_total y pago_total_mes, y agrega "deuda_usd": number y "pago_total_usd": number. Números sin separador de miles y con punto decimal. Si un dato no aparece, null.`;
+  async function textoDeExcel(buf, nombre) {
+    if (/\.csv$/i.test(nombre || '')) return buf.toString('utf8').slice(0, 60000);
+    const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
+    const out = [];
+    wb.eachSheet(ws => { out.push('# Hoja ' + ws.name); ws.eachRow((row, n) => { if (n <= 400) out.push(row.values.slice(1).map(v => v && typeof v === 'object' ? (v.text || v.result || (v instanceof Date ? v.toISOString().slice(0, 10) : '')) : (v ?? '')).join(' | ')); }); });
+    return out.join('\n').slice(0, 60000);
+  }
+  async function leerEstadoIA({ b64, mime, texto }) {
+    const errores = [];
+    const gk = process.env.GEMINI_API_KEY, ak = process.env.ANTHROPIC_API_KEY;
+    if (gk) try {
+      const parts = texto ? [{ text: PROMPT_ESTADO + '\n\nContenido del archivo:\n' + texto }] : [{ inline_data: { mime_type: mime, data: b64 } }, { text: PROMPT_ESTADO }];
+      const g = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.GASTOS_GEMINI_MODEL || 'gemini-3.6-flash'}:generateContent?key=${encodeURIComponent(gk)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts }], generationConfig: { temperature: 0, response_mime_type: 'application/json' } }) });
+      const j = await g.json();
+      if (!g.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + g.status);
+      const t = (((j.candidates || [])[0] || {}).content || {}).parts?.map(p => p.text || '').join('') || '';
+      return { datos: JSON.parse(t.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')), ia: 'gemini' };
+    } catch (e) { errores.push('Gemini: ' + e.message); }
+    if (ak) try {
+      const bloque = texto ? { type: 'text', text: 'Contenido del archivo:\n' + texto }
+        : mime === 'application/pdf' ? { type: 'document', source: { type: 'base64', media_type: mime, data: b64 } }
+        : { type: 'image', source: { type: 'base64', media_type: mime, data: b64 } };
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': ak, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: process.env.GASTOS_CLAUDE_MODEL || 'claude-sonnet-5-5', max_tokens: 2000,
+          messages: [{ role: 'user', content: [bloque, { type: 'text', text: PROMPT_ESTADO + '\nResponde solo con el JSON.' }] }] }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
+      const t = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+      return { datos: JSON.parse(t.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')), ia: 'claude' };
+    } catch (e) { errores.push('Claude: ' + e.message); }
+    if (!gk && !ak) throw Object.assign(new Error('Falta GEMINI_API_KEY o ANTHROPIC_API_KEY en el servidor (Railway → Variables)'), { status: 500 });
+    throw Object.assign(new Error('No se pudo leer el estado de cuenta. ' + errores.join(' · ')), { status: 502 });
+  }
+  // Busca la cuenta o tarjeta que coincide: últimos dígitos, banco y titular
+  function cuentaDelEstado(d, cuentas) {
+    const tipoT = String(d.tipo || '').toLowerCase().startsWith('tarj');
+    const dig = String(d.ultimos_digitos || '').replace(/\D/g, '').slice(-4);
+    const banco = String(d.banco || '').toUpperCase().replace(/[^A-Z]/g, ' ').split(' ').filter(w => w.length >= 3);
+    const tit = String(d.titular || '').toUpperCase();
+    const cid = /DISE[ÑN]OS/.test(tit) ? 1 : /VILLASANTE|CHRISTOPHER/.test(tit) ? 2 : null;
+    const cands = cuentas.filter(c => c.activo !== 0 && (tipoT ? c.tipo === 'tarjeta' : c.tipo !== 'tarjeta')).map(c => {
+      const nom = c.nombre.toUpperCase(); let p = 0;
+      if (dig && nom.replace(/\D/g, '').endsWith(dig)) p += 5; else if (dig && nom.includes(dig)) p += 4;
+      if (banco.some(w => nom.includes(w))) p += 2;
+      if (cid && c.company_id === cid) p += 2;
+      return { ref: c.ref, nombre: c.nombre, company_id: c.company_id, puntos: p };
+    }).sort((a, b) => b.puntos - a.puntos);
+    return { sugerida: cands[0] && cands[0].puntos >= 2 ? cands[0].ref : null, candidatos: cands };
+  }
+  app.post('/api/gastos/estado-cuenta', authAdmin, mGas, async (req, res) => {
+    try {
+      if (!(req.admin && req.admin.maestro)) return res.status(403).json({ error: 'Solo el administrador maestro puede subir estados de cuenta' });
+      const { archivo_base64, mime, nombre } = req.body || {};
+      if (!archivo_base64) return res.status(400).json({ error: 'Falta el archivo' });
+      const buf = Buffer.from(String(archivo_base64), 'base64');
+      if (buf.length > 15 * 1024 * 1024) return res.status(400).json({ error: 'El archivo pesa más de 15 MB' });
+      const esPdf = mime === 'application/pdf' || buf.slice(0, 5).toString() === '%PDF-';
+      if (esPdf && buf.includes('/Encrypt')) return res.status(400).json({ error: 'Este PDF tiene clave. Quítasela (ábrelo e imprímelo como PDF, o usa "Guardar sin contraseña") y vuelve a subirlo.' });
+      const esImg = /^image\/(png|jpe?g|webp)$/.test(mime || '');
+      const esHoja = /\.(xlsx|csv)$/i.test(nombre || '') || /spreadsheet|csv/.test(mime || '');
+      if (!esPdf && !esImg && !esHoja) return res.status(400).json({ error: 'Sube un PDF, una foto (JPG/PNG) o un Excel (.xlsx / .csv)' });
+      const texto = esHoja ? await textoDeExcel(buf, nombre) : null;
+      const { datos, ia } = await leerEstadoIA({ b64: esHoja ? null : buf.toString('base64'), mime: esPdf ? 'application/pdf' : mime, texto });
+      const num = v => v == null || v === '' || !isFinite(+v) ? null : Math.round(+v * 100) / 100;
+      const fecha = v => esFecha(String(v || '')) ? String(v) : null;
+      const d = { tipo: String(datos.tipo || '').toLowerCase().startsWith('tarj') ? 'tarjeta' : 'cuenta', banco: String(datos.banco || '').slice(0, 60),
+        titular: String(datos.titular || '').slice(0, 80), ultimos_digitos: String(datos.ultimos_digitos || '').replace(/\D/g, '').slice(-4),
+        moneda: datos.moneda === 'USD' ? 'USD' : 'PEN', fecha: fecha(datos.fecha), saldo_final: num(datos.saldo_final), deuda_total: num(datos.deuda_total),
+        pago_minimo: num(datos.pago_minimo), pago_total_mes: num(datos.pago_total_mes), fecha_pago: fecha(datos.fecha_pago), linea_credito: num(datos.linea_credito),
+        deuda_usd: num(datos.deuda_usd), pago_total_usd: num(datos.pago_total_usd) };
+      res.json({ ok: true, ia, datos: d, ...cuentaDelEstado(d, await listarCuentas(true)) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+
   gastosMensuales.mesEnCurso = mesEnCurso;
   return { prepararTablas, gastosMensuales, _test: { resumir, filtros } };
 };

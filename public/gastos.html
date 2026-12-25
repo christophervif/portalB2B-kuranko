@@ -110,6 +110,23 @@ details.config summary{cursor:pointer;font-size:11px;font-weight:600;color:var(-
 .cal{margin-top:10px}
 .cal table td{padding:4px 6px;border-bottom:1px solid var(--border)}
 .cal .neg{color:var(--fg-r);font-weight:700}
+.estado-box{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 12px;border:1px dashed var(--border);border-radius:12px;margin-bottom:12px}
+#sal-tabla input.ia{outline:2px solid var(--accent);background:var(--surface3)}
+.kpi-mini{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:12px}
+.km{border:1px solid var(--border);border-radius:12px;padding:10px;background:var(--surface)}
+.km .t{font-size:11px;font-weight:600;color:var(--muted)}
+.km .v{font-size:clamp(1.15rem,2.1vw,1.45rem);white-space:nowrap;font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums}
+.km .o{font-size:11px;color:var(--muted)}
+.km .barra{height:6px;border-radius:4px;background:var(--surface3);overflow:hidden;margin:6px 0 4px}
+.km .barra span{display:block;height:100%}
+.km.ok .v{color:var(--fg-ok)}.km.ok .barra span{background:var(--fg-ok)}
+.km.warn .v{color:var(--fg-warn)}.km.warn .barra span{background:var(--fg-warn)}
+.km.bad .v{color:var(--fg-r)}.km.bad .barra span{background:var(--fg-r)}
+.cap-fila{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid var(--border);font-size:13px;font-variant-numeric:tabular-nums}
+.cap-fila b{white-space:nowrap}
+.cap-sep{border-top:1px solid var(--border);margin:14px 0 10px}
+.cap-tj{margin-top:6px}
+.cap-tj .linea{margin:4px 0}
 .cap-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
 .cap{border:1px solid var(--border);border-radius:14px;padding:14px;background:var(--surface2);min-width:0}
 .cap .nom{font-weight:700;color:var(--white);margin-bottom:8px}
@@ -135,6 +152,29 @@ details.config summary{cursor:pointer;font-size:11px;font-weight:600;color:var(-
       <button class="btn" onclick="abrirForm()">+ Nuevo gasto</button>
       <button class="btn btn-sec" onclick="descargarExcel()">Excel</button>
     </div>
+  </div>
+
+  <div class="card" id="cap-card">
+    <div class="fila" style="justify-content:space-between;margin-bottom:10px">
+      <h3 style="margin:0">¿Cuánto puedo comprar hoy?</h3>
+      <div class="fila"><span class="sub" id="tc-info"></span>
+        <button class="btn btn-sec btn-sm" onclick="abrirMover()">Mover dinero</button>
+        <button class="btn btn-sm" onclick="abrirSaldos()">Actualizar saldos</button></div>
+    </div>
+    <div id="cap"><div class="vacio">Calculando…</div></div>
+    <div id="prestamos-box" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card" id="fijos-card">
+    <div class="fila" style="justify-content:space-between;margin-bottom:10px">
+      <h3 id="fijos-titulo" style="margin:0">Gastos fijos del mes</h3>
+      <div class="fila">
+        <button class="btn btn-sec btn-sm" onclick="verTodosFijos()" id="btn-todos-fijos">Ver todos los gastos fijos</button>
+        <button class="btn btn-sm" onclick="abrirFijo()">+ Nuevo gasto fijo</button>
+      </div>
+    </div>
+    <div id="fijos-resumen" class="sub" style="margin-bottom:8px"></div>
+    <div class="tabla-wrap" id="fijos"></div>
   </div>
 
   <div class="card">
@@ -163,28 +203,8 @@ details.config summary{cursor:pointer;font-size:11px;font-weight:600;color:var(-
     </div>
   </div>
 
-  <div class="card" id="cap-card">
-    <div class="fila" style="justify-content:space-between;margin-bottom:10px">
-      <h3 style="margin:0">¿Cuánto puedo comprar hoy?</h3>
-      <button class="btn btn-sm" onclick="abrirSaldos()">Actualizar saldos</button>
-    </div>
-    <div id="cap"><div class="vacio">Calculando…</div></div>
-  </div>
-
   <div class="kpis" id="kpis"></div>
   <div id="avisos"></div>
-
-  <div class="card" id="fijos-card">
-    <div class="fila" style="justify-content:space-between;margin-bottom:10px">
-      <h3 id="fijos-titulo" style="margin:0">Gastos fijos del mes</h3>
-      <div class="fila">
-        <button class="btn btn-sec btn-sm" onclick="verTodosFijos()" id="btn-todos-fijos">Ver todos los gastos fijos</button>
-        <button class="btn btn-sm" onclick="abrirFijo()">+ Nuevo gasto fijo</button>
-      </div>
-    </div>
-    <div id="fijos-resumen" class="sub" style="margin-bottom:8px"></div>
-    <div class="tabla-wrap" id="fijos"></div>
-  </div>
 
   <div class="dos">
     <div class="card"><h3>Por categoría</h3><div class="tabla-wrap" id="por-categoria"></div></div>
@@ -256,9 +276,14 @@ details.config summary{cursor:pointer;font-size:11px;font-weight:600;color:var(-
 </div>
 <!-- Saldos de las cuentas -->
 <div class="modal-fondo" id="modal-saldos" onclick="if(event.target===this)cerrarSaldos()">
-  <form class="modal" onsubmit="guardarSaldos(event)" autocomplete="off" style="max-width:860px">
+  <form class="modal" onsubmit="guardarSaldos(event)" autocomplete="off" style="max-width:1000px">
     <h3>Saldos de las cuentas</h3>
     <p class="desc" style="margin:-6px 0 12px">Anota cuánto dinero hay en cada cuenta (y cuánto debes en cada tarjeta) en una fecha (lo que ves en el banco, o lo que registras en tu Excel). Desde esa foto, el sistema suma los cobros y resta gastos, compras y pagos de tarjeta para estimar el saldo de hoy. Deja en blanco las que no quieras cambiar.</p>
+    <div class="estado-box">
+      <label class="btn btn-sec" style="cursor:pointer">📄 Subir estado de cuenta<input type="file" id="sal-archivo" accept=".pdf,image/png,image/jpeg,.xlsx,.csv" hidden onchange="subirEstado(this)"></label>
+      <span class="sub">PDF <b>sin clave</b>, foto o Excel del banco. Se llenan solos los números de esa cuenta o tarjeta; revísalos y guarda.</span>
+      <div id="sal-ia" class="sub" style="flex-basis:100%"></div>
+    </div>
     <label class="f" style="max-width:200px;margin-bottom:10px">Fecha del saldo<input type="date" id="sal-fecha" required></label>
     <div class="tabla-wrap" id="sal-tabla"></div>
     <div class="pie-modal"><span style="flex:1"></span>
@@ -268,6 +293,27 @@ details.config summary{cursor:pointer;font-size:11px;font-weight:600;color:var(-
 </div>
 
 <!-- Formulario de gasto fijo (plantilla) -->
+<!-- Mover dinero: traspaso entre cuentas o préstamo entre empresas -->
+<div class="modal-fondo" id="modal-mover" onclick="if(event.target===this)cerrarMover()">
+  <form class="modal" onsubmit="guardarMover(event)" autocomplete="off" style="max-width:620px">
+    <h3>Mover dinero</h3>
+    <p class="desc" style="margin:-6px 0 12px">Pasar plata de una cuenta a otra: entre tus cuentas (por ejemplo, de dólares a soles) o de Christopher a Diseños. Resta de una y suma a la otra; no es gasto ni ingreso.</p>
+    <div class="grid2">
+      <label class="f">Sale de<select id="mv-de" required onchange="mvRevisar()"></select></label>
+      <label class="f">Entra a<select id="mv-a" required onchange="mvRevisar()"></select></label>
+      <label class="f">Monto<input type="number" id="mv-monto" step="0.01" min="0.01" inputmode="decimal" required></label>
+      <label class="f">Moneda<select id="mv-moneda"><option value="PEN">S/</option><option value="USD">US$</option></select></label>
+      <label class="f">Fecha<input type="date" id="mv-fecha" required></label>
+      <label class="f">Nota<input id="mv-nota" maxlength="200" placeholder="opcional"></label>
+    </div>
+    <label class="chk" id="mv-prestamo-caja" style="margin-top:8px"><input type="checkbox" id="mv-prestamo" checked> Es un <b>préstamo</b> entre empresas (la que recibe le debe a la otra)</label>
+    <div id="mv-lista" style="margin-top:14px"></div>
+    <div class="pie-modal"><span style="flex:1"></span>
+      <button type="button" class="btn btn-sec" onclick="cerrarMover()">Cerrar</button>
+      <button type="submit" class="btn">Guardar</button></div>
+  </form>
+</div>
+
 <div class="modal-fondo" id="modal-fijo" onclick="if(event.target===this)cerrarFijo()">
   <form class="modal" onsubmit="guardarFijo(event)" autocomplete="off">
     <h3 id="fijo-titulo">Nuevo gasto fijo</h3>
@@ -655,7 +701,9 @@ async function cambiarPago(id,v){
 // ── ¿Cuánto puedo comprar hoy? ──
 let CAP=null;
 async function cargarCapacidad(){
-  try{CAP=await api('/api/gastos/capacidad'+(EMPRESA?'?empresa='+EMPRESA:''));pintarCapacidad();}
+  try{CAP=await api('/api/gastos/capacidad'+(EMPRESA?'?empresa='+EMPRESA:''));pintarCapacidad();
+    const t=CAP.tipo_cambio;document.getElementById('tc-info').textContent=t&&t.valor?'Dólar: S/ '+(+t.valor).toFixed(3)+' ('+t.fuente+')':'';
+    if(!MOV)cargarMovimientos();}
   catch(e){document.getElementById('cap').innerHTML=`<div class="vacio">${esc(e.message)}</div>`;}
 }
 // Cascada horizontal: cada paso suma o resta desde donde quedó el anterior
@@ -682,53 +730,68 @@ function calendario(r){
     `</tbody></table>${saldo!=null?'<p class="sub" style="margin-top:4px">El saldo no suma lo que vayas cobrando: muestra cuándo necesitas haber cobrado.</p>':''}</details>`;
 }
 function pintarCapacidad(){
+  // Vista simple: por empresa, dos números (al contado y con tarjeta) y el detalle plegado
   const neg=v=>v<0?'neg':'';
+  const fila=(l,v,cls)=>`<div class="cap-fila"><span>${l}</span><b class="${cls||''}">${soles(v)}</b></div>`;
+  const diasDesde=f=>f?Math.round((Date.parse(hoyLima()+'T00:00:00Z')-Date.parse(f+'T00:00:00Z'))/864e5):null;
   document.getElementById('cap').innerHTML='<div class="cap-grid">'+CAP.empresas.map(r=>{
     let h=`<div class="cap"><div class="nom"><span class="dot" style="background:var(--e${r.company_id})"></span>${esc(r.empresa)}</div>`;
     if(r.necesita_saldo){
-      h+=`<p class="desc">Para calcularlo necesito el saldo de las cuentas de esta empresa. <a href="#" onclick="abrirSaldos();return false" style="color:var(--accent)">Anotar saldos</a></p>`;
+      h+=`<p class="desc">Para calcularlo hace falta el saldo de las cuentas de esta empresa.</p><button class="btn" onclick="abrirSaldos()">Anotar saldos</button>`;
     }else{
-      const s=r.saldo,c=r.comprometido;
-      h+=`<div class="lbl">Puedes comprar al contado hoy</div><div class="big ${neg(r.puede_hoy)}">${soles(r.puede_hoy)}</div>
-        <div class="sub" style="margin-top:4px">Si cobras lo pendiente (${soles(r.por_cobrar)}): <b>${soles(r.puede_con_cobros)}</b></div>
+      const s=r.saldo,c=r.comprometido,d=diasDesde(s.fecha_foto);
+      h+=`<div class="lbl">Puede comprar hoy al contado</div><div class="big ${neg(r.puede_hoy)}">${soles(r.puede_hoy)}</div>
+        <div class="sub">Si cobra lo pendiente (${soles(r.por_cobrar)}): <b>${soles(r.puede_con_cobros)}</b></div>
+        <div style="margin-top:8px">${fila('Dinero hoy (estimado)',s.estimado)}${fila('− Gastos fijos que faltan este mes',c.fijos_total)}${fila('− Tarjeta que vence el '+fechaTxt(r.fin_mes),c.tarjeta)}</div>
+        <div class="sub" style="margin-top:6px;${d>7?'color:var(--fg-warn)':''}">Saldos anotados el ${fechaTxt(s.fecha_foto)}${d>0?' (hace '+d+' día'+(d===1?'':'s')+')':''}. <a href="#" onclick="abrirSaldos();return false" style="color:inherit">Actualizar saldos</a></div>`;
+    }
+    // Tarjetas: se pagan con el mismo dinero, así que se muestra lo que se puede cargar ENTRE TODAS
+    const tjs=(r.tarjetas||[]);
+    if(tjs.length){
+      const conP=tjs.filter(t=>t.puedes_cargar);
+      let sin=null,con=null;
+      if(conP.length){const disp=conP.reduce((a,t)=>a+(t.disponible==null?Infinity:Math.max(0,t.disponible)),0);
+        sin=Math.min(disp,Math.max(0,Math.min(...conP.map(t=>t.proyeccion.sin_ventas))));
+        con=Math.min(disp,Math.max(0,Math.min(...conP.map(t=>t.proyeccion.con_ventas))));}
+      h+=`<div class="cap-sep"></div><div class="lbl">Puede cargar hoy a sus tarjetas</div>`+
+        (sin!=null?`<div class="big">${soles(sin)}</div><div class="sub">Contando lo que cobra al ritmo de los últimos 90 días hasta el pago: <b style="font-size:1.1rem;color:var(--white)">${soles(con)}</b>${conP.length>1?' · entre todas, no la suma de cada una':''}</div>`
+          :`<div class="sub">Anota los saldos de las cuentas para saber cuánto podrá pagar.</div>`)+
+        `<div style="margin-top:8px">`+tjs.map(t=>{const pct=t.limite?Math.min(100,t.usado/t.limite*100):0;
+          return `<div class="cap-tj"><div class="cap-fila"><span><b>${esc(t.nombre)}</b> · si compra hoy la paga el ${fechaTxt(t.compra_hoy_se_paga)}</span><b>${t.disponible!=null?'libre '+soles(t.disponible):''}</b></div>
+          ${t.limite!=null?`<div class="linea"><span style="width:${pct}%"></span></div>`:''}
+          <div class="sub">Debe ${soles(t.usado)}${t.limite!=null?' de '+soles(t.limite):''}${t.proximos_pagos.length?' · próximo pago '+soles(t.proximos_pagos[0].monto)+' el '+fechaTxt(t.proximos_pagos[0].fecha):''}${t.deuda_anotada?'':' · <span style="color:var(--fg-warn)">sin deuda anotada</span>'}</div></div>`;}).join('')+`</div>`;
+    }
+    // Indicadores con objetivo y color (verde / ámbar / rojo), como los KPIs del controller:
+    // un número, su meta y si va bien o mal. Seis por empresa, de un vistazo.
+    const cobroMes=(r.ingreso_dia||0)*30, kms=[], deudaT=tjs.reduce((a,t)=>a+(t.usado||0),0);
+    const mc=r.mes_caja;
+    if(mc&&(mc.ingresos||mc.egresos)){const neto=mc.ingresos-mc.egresos,cierre=(mc.ingresos_cierre??mc.ingresos)-(mc.egresos_cierre??mc.egresos);
+      kms.push({t:'Flujo del mes',v:(neto<0?'− ':'+ ')+solesC(Math.abs(neto)),o:'Objetivo: que entre más de lo que sale',e:cierre>=0&&neto>=0?'ok':cierre>=0?'warn':'bad',p:mc.ingresos+mc.egresos>0?mc.ingresos/(mc.ingresos+mc.egresos)*100:0,
+        d:'Entró '+soles(mc.ingresos)+', salió '+soles(mc.egresos)+'. Al cierre: '+(cierre<0?'− ':'+ ')+soles(Math.abs(cierre))+'.'});}
+    if(r.saldo&&r.fijos_mensual>0){const m=r.saldo.estimado/r.fijos_mensual;
+      kms.push({t:'Colchón',v:(m<0?0:m).toFixed(1)+' meses',o:'Objetivo: mínimo 3, ideal 6 meses',e:m>=3?'ok':m>=1.5?'warn':'bad',p:Math.min(100,Math.max(0,m/6*100)),d:'Meses de gastos fijos ('+soles(r.fijos_mensual)+'/mes) que cubre su dinero si dejara de cobrar.'});}
+    if(tjs.length&&cobroMes>0){const cuota=r.comprometido.tarjeta||0,x=cuota/cobroMes*100;
+      kms.push({t:'Pagos de tarjeta',v:Math.round(x)+'%',o:'Objetivo: hasta 35 % de lo que cobra al mes',e:x<=35?'ok':x<=50?'warn':'bad',p:Math.min(100,x),d:'Este mes paga '+soles(cuota)+' de tarjetas; cobra unos '+soles(cobroMes)+' al mes. Deuda total: '+soles(deudaT)+'.'});}
+    if(r.fijos_mensual>0&&cobroMes>0){const x=r.fijos_mensual/cobroMes*100;
+      kms.push({t:'Gastos fijos',v:Math.round(x)+'%',o:'Referencia: hasta 30 % de lo que cobra (y por debajo del margen)',e:x<=30?'ok':x<=45?'warn':'bad',p:Math.min(100,x),d:soles(r.fijos_mensual)+' al mes de '+soles(cobroMes)+' cobrados.'});}
+    if(r.por_cobrar>0&&cobroMes>0){const dias=r.por_cobrar/(cobroMes/30);
+      kms.push({t:'Crédito a clientes',v:Math.round(dias)+' días',o:'Referencia: hasta 15 días de cobro',e:dias<=15?'ok':dias<=30?'warn':'bad',p:Math.min(100,dias/45*100),d:'Le deben '+soles(r.por_cobrar)+' (ventas de los últimos 120 días).'});}
+    if(r.saldo){const pn=r.prestamo_neto||0,pos=r.saldo.estimado+(r.por_cobrar||0)-deudaT+pn;
+      kms.push({t:'Lo que tiene − lo que debe',v:(pos<0?'− ':'')+solesC(Math.abs(pos)),o:'Objetivo: que suba cada mes',e:pos>=0?'ok':'bad',p:0,d:'Dinero '+soles(r.saldo.estimado)+' + por cobrar '+soles(r.por_cobrar||0)+' − tarjetas '+soles(deudaT)+(pn?(pn>0?' + le deben ':' − debe a la otra empresa ')+soles(Math.abs(pn)):'')+'. Sin contar inventario.'});}
+    if(kms.length)h+=`<div class="kpi-mini">${kms.map(k=>`<div class="km ${k.e}" title="${esc(k.d)}"><div class="t">${k.t}</div><div class="v">${k.v}</div>${k.p?`<div class="barra"><span style="width:${k.p.toFixed(0)}%"></span></div>`:''}<div class="o">${k.o}</div><div class="o" style="margin-top:3px">${esc(k.d)}</div></div>`).join('')}</div>`;
+    // Detalle plegado: cómo se calcula y próximos pagos
+    if(!r.necesita_saldo){const s=r.saldo,c=r.comprometido;
+      h+=`<details style="margin-top:10px"><summary>Cómo se calcula y próximos pagos</summary>
         ${cascada([{l:'Saldo anotado ('+fechaTxt(s.fecha_foto)+')',v:s.base,t:'tot'},{l:'Cobros desde entonces',v:s.cobros},{l:'Gastos pagados',v:-s.gastos},
-          {l:'Mercadería al contado',v:-s.merc_contado},{l:'Tarjeta ya pagada',v:-s.pagos_tarjeta},{l:'Saldo estimado hoy',v:s.estimado,t:'tot'},
-          {l:'Fijos pendientes del mes',v:-c.fijos_total},{l:'Tarjeta que vence el '+fechaTxt(r.fin_mes),v:-c.tarjeta},{l:'Puedes comprar hoy',v:r.puede_hoy,t:'tot'}])}
+          {l:'Mercadería al contado',v:-s.merc_contado},{l:'Tarjeta ya pagada',v:-s.pagos_tarjeta},...(s.traspasos?[{l:'Dinero movido (traspasos y préstamos)',v:s.traspasos}]:[]),{l:'Dinero hoy (estimado)',v:s.estimado,t:'tot'},
+          {l:'Fijos pendientes del mes',v:-c.fijos_total},{l:'Tarjeta que vence el '+fechaTxt(r.fin_mes),v:-c.tarjeta},{l:'Puede comprar hoy',v:r.puede_hoy,t:'tot'}])}
         ${calendario(r)}
-        <details><summary>Detalle del cálculo</summary><table>
-          <tr><td>Saldo anotado (${fechaTxt(s.fecha_foto)})</td><td class="num">${soles(s.base)}</td></tr>
-          <tr><td>+ Cobros desde entonces</td><td class="num">${soles(s.cobros)}</td></tr>
-          <tr><td>− Gastos pagados</td><td class="num">${soles(s.gastos)}</td></tr>
-          <tr><td>− Mercadería al contado</td><td class="num">${soles(s.merc_contado)}</td></tr>
-          <tr><td>− Tarjeta ya pagada</td><td class="num">${soles(s.pagos_tarjeta)}</td></tr>
-          <tr><td><b>= Saldo estimado hoy</b></td><td class="num"><b>${soles(s.estimado)}</b></td></tr>
-          <tr><td>− Gastos fijos pendientes del mes</td><td class="num">${soles(c.fijos_total)}</td></tr>
-          ${c.fijos.map(f=>`<tr><td class="sub" style="padding-left:16px">${esc(f.nombre)} · vence ${fechaTxt(f.vence)}${f.usd?' (US$)':''}</td><td class="num sub">${soles(f.monto)}</td></tr>`).join('')}
-          <tr><td>− Tarjeta que vence el ${fechaTxt(r.fin_mes)}</td><td class="num">${soles(c.tarjeta)}</td></tr>
-          <tr><td><b>= Puedes comprar hoy</b></td><td class="num"><b>${soles(r.puede_hoy)}</b></td></tr>
-        </table>${r.cuentas_sin_saldo.length?`<p class="sub" style="color:var(--fg-warn);margin-top:6px">Sin saldo anotado: ${r.cuentas_sin_saldo.map(esc).join(', ')}.</p>`:''}
-        ${r.fijos_usd_sin_tc?'<p class="sub" style="color:var(--fg-warn)">Hay gastos fijos en dólares sin tipo de cambio registrado: no se restan.</p>':''}</details>`;
-    }
-    (r.tarjetas||[]).forEach(t=>{
-      const pct=t.limite?Math.min(100,t.usado/t.limite*100):0;
-      h+=`<div class="tj"><div><b>💳 ${esc(t.nombre)}</b></div>
-        ${t.limite!=null?`<div class="linea" title="Línea usada"><span style="width:${pct}%"></span></div><div class="sub">Usado ${soles(t.usado)} de ${soles(t.limite)} · <b>disponible ${soles(t.disponible)}</b></div>`:`<div class="sub">Usado ${soles(t.usado)} (sin límite registrado)</div>`}
-        ${t.deuda_anotada?`<div class="sub">Deuda anotada el ${fechaTxt(t.deuda_anotada.fecha)}: ${soles(t.deuda_anotada.monto)} (próximo pago ${soles(t.deuda_anotada.por_pagar)} el ${fechaTxt(t.deuda_anotada.fecha_pago)}) + compras nuevas</div>`
-          :`<div class="sub" style="color:var(--fg-warn)">Sin deuda anotada: solo cuenta las compras registradas. <a href="#" onclick="abrirSaldos();return false" style="color:inherit">Anotar deuda</a></div>`}
-        <div class="sub" style="margin-top:4px">Si compras hoy, lo pagas el <b>${fechaTxt(t.compra_hoy_se_paga)}</b>.</div>
-        ${t.puedes_cargar?`<div style="margin-top:6px"><span class="lbl">Podrías cargar hoy</span><div style="font-size:1.25rem;font-weight:800;color:var(--white)">${soles(t.puedes_cargar.sin_ventas)}</div>
-          <div class="sub">Contando lo que cobras al ritmo de los últimos 90 días hasta el ${fechaTxt(t.proyeccion.fecha)} (${t.proyeccion.dias} días): <b>${soles(t.puedes_cargar.con_ventas)}</b></div></div>`:''}
-        ${t.proximos_pagos.length?`<div class="sub" style="margin-top:6px">Próximos pagos: ${t.proximos_pagos.map(p=>`${fechaTxt(p.fecha)} <b>${soles(p.monto)}</b>`).join(' · ')}</div>`:''}</div>`;
-    });
-    // Varias tarjetas comparten el mismo dinero para pagarlas: tope conjunto
-    const tjs=(r.tarjetas||[]).filter(t=>t.puedes_cargar);
-    if(tjs.length>1){
-      const disp=tjs.reduce((a,t)=>a+(t.disponible==null?Infinity:t.disponible),0);
-      const proy=Math.max(0,Math.min(...tjs.map(t=>t.proyeccion.sin_ventas))), proyV=Math.max(0,Math.min(...tjs.map(t=>t.proyeccion.con_ventas)));
-      h+=`<div class="aviso info" style="margin-top:10px">Las tarjetas se pagan con el mismo dinero: <b>entre todas</b> podrías cargar hoy hasta <b>${soles(Math.min(proy,disp))}</b> (o ${soles(Math.min(proyV,disp))} contando lo que cobras al ritmo de los últimos 90 días), no la suma de cada una.</div>`;
-    }
+        ${c.fijos.length?`<p class="sub" style="margin-top:6px">Fijos pendientes: ${c.fijos.map(f=>esc(f.nombre)+' '+soles(f.monto)+' ('+fechaTxt(f.vence)+')').join(' · ')}</p>`:''}
+        ${r.cuentas_sin_saldo.length?`<p class="sub" style="color:var(--fg-warn);margin-top:6px">Sin saldo anotado: ${r.cuentas_sin_saldo.map(esc).join(', ')}.</p>`:''}
+        ${r.fijos_usd_sin_tc?'<p class="sub" style="color:var(--fg-warn)">Hay gastos fijos en dólares sin tipo de cambio registrado: no se restan.</p>':''}
+        <p class="sub" style="margin-top:6px">Parte del último saldo anotado y suma o resta lo registrado en el sistema desde esa fecha (cobros, gastos, mercadería, pagos de tarjeta). Si algo no se registró, vuelve a anotar los saldos.</p></details>`;}
     return h+'</div>';
-  }).join('')+'</div><p class="sub" style="margin-top:8px">Estimación: parte del último saldo que anotaste y suma o resta lo registrado en el sistema desde esa fecha. Si algo no se registró (un pago por fuera, una transferencia entre cuentas), el número se desvía: vuelve a anotar los saldos para corregirlo.</p>';
+  }).join('')+'</div>';
 }
 async function abrirSaldos(){
   try{
@@ -738,30 +801,115 @@ async function abrirSaldos(){
     const grupos={};bancos.forEach(c=>(grupos[c.company_id||0]=grupos[c.company_id||0]||[]).push(c));
     let h='<table><thead><tr><th>Cuenta</th><th class="num">Último saldo</th><th>Saldo nuevo</th></tr></thead><tbody>'+
       Object.entries(grupos).map(([cid,cs])=>`<tr><td colspan="3" style="font-weight:700;background:var(--surface3)">${+cid?esc(empNom(cid)):'Sin titular'}</td></tr>`+
-        cs.map(c=>`<tr><td>${esc(c.nombre)}</td><td class="num">${c.ultimo?`${soles(c.ultimo.monto)}<div class="sub">${fechaTxt(c.ultimo.fecha)}</div>`:'<span class="sub">—</span>'}</td>
-          <td><input type="number" step="0.01" inputmode="decimal" data-ref="${esc(c.ref)}" placeholder="${c.ultimo?c.ultimo.monto:''}" style="width:140px"></td></tr>`).join('')).join('')+'</tbody></table>';
+        cs.map(c=>{const usd=c.moneda==='USD',u=c.ultimo,ant=u?(usd?u.monto_usd:u.monto):null;
+          return `<tr><td>${esc(c.nombre)} <select class="sel-mon" onchange="cambiarMoneda('${esc(c.ref)}',this.value)" aria-label="Moneda" style="width:auto;padding:2px 6px;font-size:12px"><option value="PEN" ${usd?'':'selected'}>S/</option><option value="USD" ${usd?'selected':''}>US$</option></select></td>
+          <td class="num">${u?`${usd?'US$ '+(+ant||0).toLocaleString('es-PE',{minimumFractionDigits:2}):soles(ant)}<div class="sub">${fechaTxt(u.fecha)}</div>`:'<span class="sub">—</span>'}</td>
+          <td><input type="number" step="0.01" inputmode="decimal" data-ref="${esc(c.ref)}" data-usd="${usd?1:''}" placeholder="${usd?'US$ ':''}${ant??''}" style="width:140px"></td></tr>`;}).join('')).join('')+'</tbody></table>';
     if(tarjetas.length){
       const finMes=(()=>{const [a,m]=hoyLima().split('-').map(Number);return new Date(Date.UTC(a,m,0)).toISOString().slice(0,10);})();
       h+=`<h3 style="margin:16px 0 4px;text-transform:none;letter-spacing:0;font-size:13px;color:var(--white)">💳 Deuda de las tarjetas</h3>
         <p class="desc" style="margin-bottom:8px">Lo que debes hoy en cada tarjeta (está en tu app del banco). <b>Próximo pago</b> es el monto de tu estado de cuenta que vence primero; lo que quede de la deuda se toma para el pago siguiente. Desde esta fecha, el sistema suma solo las compras nuevas que cargues a la tarjeta.</p>
-        <table><thead><tr><th>Tarjeta</th><th class="num">Deuda anotada</th><th>Deuda total hoy</th><th>Próximo pago</th><th>Vence</th></tr></thead><tbody>`+
+        <table><thead><tr><th>Tarjeta</th><th class="num">Deuda anotada</th><th>Deuda S/</th><th>Próx. pago S/</th><th>Deuda US$</th><th>Próx. pago US$</th><th>Vence</th></tr></thead><tbody>`+
         tarjetas.map(c=>{const u=c.ultimo;return `<tr><td>${esc(c.nombre)}<div class="sub">${c.company_id?esc(empCorto(c.company_id)):''}</div></td>
-          <td class="num">${u?`${soles(u.monto)}<div class="sub">${fechaTxt(u.fecha)}${u.por_pagar!=null?' · próx. '+soles(u.por_pagar)+' el '+fechaTxt(u.fecha_pago):''}</div>`:'<span class="sub">—</span>'}</td>
-          <td><input type="number" step="0.01" min="0" inputmode="decimal" data-ref="${esc(c.ref)}" data-tarjeta="1" style="width:120px"></td>
-          <td><input type="number" step="0.01" min="0" inputmode="decimal" data-prox="${esc(c.ref)}" placeholder="toda" style="width:110px"></td>
+          <td class="num">${u?`${soles(u.monto)}${u.monto_usd?' + US$ '+u.monto_usd:''}<div class="sub">${fechaTxt(u.fecha)}${u.por_pagar!=null?' · próx. '+soles(u.por_pagar)+(u.por_pagar_usd?' + US$ '+u.por_pagar_usd:'')+' el '+fechaTxt(u.fecha_pago):''}</div>`:'<span class="sub">—</span>'}</td>
+          <td><input type="number" step="0.01" min="0" inputmode="decimal" data-ref="${esc(c.ref)}" data-tarjeta="1" style="width:110px"></td>
+          <td><input type="number" step="0.01" min="0" inputmode="decimal" data-prox="${esc(c.ref)}" placeholder="toda" style="width:100px"></td>
+          <td><input type="number" step="0.01" min="0" inputmode="decimal" data-tusd="${esc(c.ref)}" style="width:95px"></td>
+          <td><input type="number" step="0.01" min="0" inputmode="decimal" data-proxusd="${esc(c.ref)}" placeholder="toda" style="width:95px"></td>
           <td><input type="date" data-fpago="${esc(c.ref)}" value="${finMes}" style="width:140px"></td></tr>`;}).join('')+'</tbody></table>';
     }
+    const tc=d.tipo_cambio;
+    h=(tc&&tc.valor?`<p class="sub" style="margin-bottom:6px">Las cuentas en dólares se anotan en US$ y se pasan a soles con el dólar del día: <b>S/ ${(+tc.valor).toFixed(3)}</b> (${esc(tc.fuente)}, ${fechaTxt(tc.fecha)}). Cambia la moneda de una cuenta con el selector junto a su nombre.</p>`:'')+h;
     document.getElementById('sal-tabla').innerHTML=h;
+    document.querySelector('#modal-saldos .estado-box').classList.toggle('oculto',!OPC.maestro);
+    document.getElementById('sal-ia').textContent='';document.getElementById('sal-fecha').classList.remove('ia');ESTADO=null;
     document.getElementById('modal-saldos').classList.add('on');
   }catch(e){toast(e.message,true);}
+}
+// ── Mover dinero (traspasos y préstamos) ──
+let MOV=null;
+const ctasMover=()=>(OPC.cuentas||[]).filter(c=>c.tipo!=='tarjeta'&&c.activo!==0);
+async function abrirMover(){
+  const op=ctasMover().map(c=>`<option value="${esc(c.ref)}" data-emp="${c.company_id||''}" data-mon="${c.moneda||'PEN'}">${esc(c.nombre)} · ${esc(empCorto(c.company_id))}${c.moneda==='USD'?' · US$':''}</option>`).join('');
+  document.getElementById('mv-de').innerHTML=op;document.getElementById('mv-a').innerHTML=op;
+  if(document.getElementById('mv-a').options.length>1)document.getElementById('mv-a').selectedIndex=1;
+  document.getElementById('mv-fecha').value=hoyLima();document.getElementById('mv-monto').value='';document.getElementById('mv-nota').value='';
+  mvRevisar();document.getElementById('modal-mover').classList.add('on');cargarMovimientos();
+}
+function cerrarMover(){document.getElementById('modal-mover').classList.remove('on');}
+function mvRevisar(){
+  const de=document.getElementById('mv-de').selectedOptions[0],a=document.getElementById('mv-a').selectedOptions[0];
+  const entre=de&&a&&de.dataset.emp&&a.dataset.emp&&de.dataset.emp!==a.dataset.emp;
+  document.getElementById('mv-prestamo-caja').classList.toggle('oculto',!entre);
+  if(de)document.getElementById('mv-moneda').value=de.dataset.mon||'PEN';
+}
+async function guardarMover(ev){ev.preventDefault();
+  const v=id=>document.getElementById(id).value;
+  try{await api('/api/gastos/movimientos','POST',{de_ref:v('mv-de'),a_ref:v('mv-a'),monto:v('mv-monto'),moneda:v('mv-moneda'),fecha:v('mv-fecha'),nota:v('mv-nota'),
+      prestamo:!document.getElementById('mv-prestamo-caja').classList.contains('oculto')&&document.getElementById('mv-prestamo').checked});
+    toast('Movimiento guardado');document.getElementById('mv-monto').value='';cargarMovimientos();cargarCapacidad();}
+  catch(e){toast(e.message,true);}
+}
+async function cargarMovimientos(){
+  try{MOV=await api('/api/gastos/movimientos');}catch(e){MOV=null;}
+  pintarPrestamos();
+  const box=document.getElementById('mv-lista');if(!box||!MOV)return;
+  box.innerHTML=MOV.movimientos.length?'<div class="sub" style="margin-bottom:4px">Últimos movimientos</div><table><tbody>'+MOV.movimientos.slice(0,12).map(m=>`<tr><td style="white-space:nowrap">${fechaTxt(m.fecha)}</td><td>${esc(m.de)} → ${esc(m.a)}${m.prestamo?' <span class="chip bad-c">préstamo</span>':''}${m.nota?'<div class="sub">'+esc(m.nota)+'</div>':''}</td><td class="num">${m.moneda==='USD'?'US$ '+m.monto.toLocaleString('es-PE',{minimumFractionDigits:2}):soles(m.monto)}</td><td><button type="button" class="btn btn-sec btn-sm" onclick="borrarMovimiento(${m.id})">Borrar</button></td></tr>`).join('')+'</tbody></table>':'';
+}
+async function borrarMovimiento(id){try{await api('/api/gastos/movimientos/'+id,'DELETE');toast('Movimiento borrado');cargarMovimientos();cargarCapacidad();}catch(e){toast(e.message,true);}}
+function pintarPrestamos(){
+  const box=document.getElementById('prestamos-box');if(!box)return;
+  const p=MOV&&MOV.prestamos||{};const debe=Object.entries(p).find(([k,v])=>v<-0.5);
+  if(!debe){box.innerHTML='';return;}
+  const deudor=+debe[0],acreedor=OPC.empresas.find(e=>e.id!==deudor);
+  box.innerHTML=`<div class="aviso info">🤝 <b>${esc(empNom(deudor))}</b> le debe a <b>${esc(acreedor?acreedor.nombre:'la otra empresa')}</b> <b>${soles(-debe[1])}</b> en préstamos. Para devolver, usa "Mover dinero" al revés y marca préstamo.</div>`;
+}
+
+// Lee el estado de cuenta con IA en el servidor y llena la fila de esa cuenta o tarjeta
+let ESTADO=null;
+async function subirEstado(inp){
+  const f=inp.files[0];inp.value='';if(!f)return;
+  const out=document.getElementById('sal-ia');out.textContent='Leyendo '+f.name+'… (puede tardar unos segundos)';
+  try{
+    if(f.size>15*1024*1024)throw new Error('El archivo pesa más de 15 MB');
+    const b64=await new Promise((ok,mal)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=()=>mal(new Error('No se pudo leer el archivo'));r.readAsDataURL(f);});
+    ESTADO=await api('/api/gastos/estado-cuenta','POST',{archivo_base64:b64,mime:f.type||'',nombre:f.name});
+    aplicarEstado(ESTADO.sugerida);
+  }catch(e){out.innerHTML=`<span style="color:var(--fg-r)">${esc(e.message)}</span>`;}
+}
+function aplicarEstado(ref){
+  const r=ESTADO,d=r.datos,out=document.getElementById('sal-ia'),q=sel=>document.querySelector(sel);
+  document.querySelectorAll('#sal-tabla input.ia').forEach(i=>i.classList.remove('ia'));
+  const marca=(i,v)=>{if(i&&v!=null){i.value=v;i.classList.add('ia');}};
+  const R=ref?CSS.escape(ref):null;
+  if(R){
+    if(d.tipo==='tarjeta'){
+      // Si la tarjeta solo trae deuda en dólares, va a las columnas US$
+      if(d.moneda==='USD'&&d.deuda_usd==null){marca(q(`[data-tusd="${R}"]`),d.deuda_total);marca(q(`[data-proxusd="${R}"]`),d.pago_total_mes);}
+      else{marca(q(`#sal-tabla input[data-ref="${R}"]`),d.deuda_total);marca(q(`[data-prox="${R}"]`),d.pago_total_mes);marca(q(`[data-tusd="${R}"]`),d.deuda_usd);marca(q(`[data-proxusd="${R}"]`),d.pago_total_usd);}
+      marca(q(`[data-fpago="${R}"]`),d.fecha_pago);}
+    else marca(q(`#sal-tabla input[data-ref="${R}"]`),d.saldo_final);
+    const fi=document.getElementById('sal-fecha');if(d.fecha){fi.value=d.fecha;fi.classList.add('ia');}
+  }
+  const resumen=d.tipo==='tarjeta'
+    ?`Tarjeta ${esc(d.banco)}${d.ultimos_digitos?' ****'+esc(d.ultimos_digitos):''}: deuda ${soles(d.deuda_total)}${d.pago_total_mes!=null?', pago del mes '+soles(d.pago_total_mes):''}${d.fecha_pago?' hasta el '+fechaTxt(d.fecha_pago):''}${d.deuda_usd?' · y US$ '+d.deuda_usd+(d.pago_total_usd!=null?' (pago US$ '+d.pago_total_usd+')':''):''}`
+    :`Cuenta ${esc(d.banco)}${d.ultimos_digitos?' ****'+esc(d.ultimos_digitos):''}: saldo ${d.moneda==='USD'?'US$ '+d.saldo_final:soles(d.saldo_final)}`;
+  out.innerHTML=`<b>Leído:</b> ${resumen}${d.fecha?' al '+fechaTxt(d.fecha):''}. `+
+    `Se llena en <select id="sal-ia-cta" onchange="aplicarEstado(this.value)" style="max-width:260px"><option value="">— elige la cuenta —</option>${r.candidatos.map(c=>`<option value="${esc(c.ref)}" ${c.ref===ref?'selected':''}>${esc(c.nombre)}</option>`).join('')}</select>`+
+    (ref?` <span>La <b>fecha del saldo</b> pasó a la del estado de cuenta. Guarda este y luego sube el siguiente.</span>`:' <span style="color:var(--fg-warn)">No supe a qué cuenta corresponde: elígela.</span>');
+}
+async function cambiarMoneda(ref,moneda){
+  try{await api('/api/gastos/cuentas/moneda','POST',{cuenta_ref:ref,moneda});toast('Moneda guardada');await cargarOpciones();abrirSaldos();cargarCapacidad();}
+  catch(e){toast(e.message,true);}
 }
 function cerrarSaldos(){document.getElementById('modal-saldos').classList.remove('on');}
 async function guardarSaldos(ev){
   ev.preventDefault();
   const q=sel=>document.querySelector(sel);
-  const saldos=[...document.querySelectorAll('#sal-tabla input[data-ref]')].filter(i=>i.value!=='').map(i=>{
+  const saldos=[...document.querySelectorAll('#sal-tabla input[data-ref]')].filter(i=>i.value!==''||(i.dataset.tarjeta&&q(`[data-tusd="${CSS.escape(i.dataset.ref)}"]`).value!=='')).map(i=>{
     const x={cuenta_ref:i.dataset.ref,monto:i.value};
-    if(i.dataset.tarjeta){const r=CSS.escape(i.dataset.ref);x.por_pagar=q(`[data-prox="${r}"]`).value;x.fecha_pago=q(`[data-fpago="${r}"]`).value;}
+    if(i.dataset.tarjeta){const r=CSS.escape(i.dataset.ref);x.por_pagar=q(`[data-prox="${r}"]`).value;x.fecha_pago=q(`[data-fpago="${r}"]`).value;
+      x.monto_usd=q(`[data-tusd="${r}"]`).value;x.por_pagar_usd=q(`[data-proxusd="${r}"]`).value;}
     return x;});
   try{const r=await api('/api/gastos/saldos','POST',{fecha:document.getElementById('sal-fecha').value,saldos});toast(`Saldos guardados (${r.guardados})`);cerrarSaldos();cargarCapacidad();}
   catch(e){toast(e.message,true);}

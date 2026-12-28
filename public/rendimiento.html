@@ -85,6 +85,48 @@ th.sin-g{color:var(--muted)}
 .toast{position:fixed;bottom:20px;right:20px;background:var(--bg-r);color:var(--fg-r);padding:12px 18px;border-radius:12px;font-size:13px;display:none;z-index:100;max-width:340px}
 .toast.ok{background:var(--bg-ok);color:var(--fg-ok)}
 details.card>summary{list-style-position:inside}
+
+/* ── Tablero de KPIs (una hoja, imprimible) ── */
+#tablero .tb-cab{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:10px;margin-bottom:12px}
+#tablero .tb-cab h3{margin:0;font-size:15px;color:var(--white);text-transform:none;letter-spacing:0}
+.tb-dec{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.tb-d{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--surface2)}
+.tb-d .t{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.tb-d .v{font-size:1.5rem;font-weight:800;color:var(--white);font-variant-numeric:tabular-nums;line-height:1.15;margin:2px 0}
+.tb-d .s{font-size:12px;color:var(--text2);line-height:1.45}
+.tb-tabla{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+.tb-tabla th{font-size:11px;color:var(--muted);text-align:left;font-weight:600;padding:5px 8px;border-bottom:2px solid var(--border)}
+.tb-tabla td{padding:5px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+.tb-tabla td.k b{color:var(--white);font-size:12.5px}
+.tb-tabla td.k .sub,.tb-tabla td.m{font-size:11px;color:var(--muted);line-height:1.35}
+.tb-tabla td.m{max-width:190px;white-space:normal}
+.tb-tabla tr.grupo td{background:var(--surface3);font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;padding:4px 8px}
+.tb-c{white-space:nowrap}
+.tb-c .v{font-weight:800;font-size:14px}
+.tb-c .s{font-size:11px;color:var(--muted);white-space:normal;line-height:1.3}
+.tb-c.ok .v{color:var(--fg-ok)}.tb-c.warn .v{color:var(--fg-warn)}.tb-c.bad .v{color:var(--fg-r)}
+.tb-c.ok .v::before,.tb-c.warn .v::before,.tb-c.bad .v::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.tb-c.ok .v::before{background:var(--fg-ok)}.tb-c.warn .v::before{background:var(--fg-warn)}.tb-c.bad .v::before{background:var(--fg-r)}
+.tb-pie{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5}
+.tb-aj{margin-top:10px}.tb-aj .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 12px;margin-top:8px}
+.tb-aj label{font-size:12px;color:var(--text2);display:flex;flex-direction:column;gap:3px}
+.tb-aj input{background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font-size:13px}
+@media (max-width:760px){.tb-dec{grid-template-columns:1fr}.tb-scroll{overflow-x:auto}.tb-tabla{min-width:680px}}
+@media print{
+  @page{size:A4 landscape;margin:8mm}
+  :root,[data-theme]{--bg:#fff;--surface:#fff;--surface2:#fff;--surface3:#f1f1f1;--border:#d0d0d0;--text:#111;--text2:#333;--muted:#666;--white:#000;
+    --fg-ok:#137a3a;--fg-warn:#9a6200;--fg-r:#c62828}
+  body{background:#fff}
+  .wrap>*:not(#tablero){display:none!important}
+  .wrap{max-width:none;padding:0}
+  #tablero{border:0;box-shadow:none;padding:0;margin:0}
+  #tablero .no-print{display:none!important}
+  .tb-tabla{font-size:10.5px}.tb-tabla td,.tb-tabla th{padding:2.5px 6px}.tb-c .v{font-size:12.5px}.tb-c .s,.tb-tabla td.k .sub,.tb-tabla td.m{font-size:9px;line-height:1.2}.tb-tabla td.k b{font-size:11px}
+  .tb-tabla tr.grupo td{padding:2px 6px;font-size:8.5px}.tb-d .v{font-size:1.05rem}.tb-d{padding:5px 8px}.tb-d .s{font-size:9.5px;line-height:1.3}.tb-pie{font-size:8.5px;margin-top:4px}
+  #tablero .tb-cab{margin-bottom:6px}#tablero .tb-cab h3{font-size:13px}
+  .tb-dec{margin-bottom:6px;gap:6px}.tb-scroll{overflow:visible}.tb-tabla{min-width:0}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
 </style>
 </head>
 <body>
@@ -92,6 +134,15 @@ details.card>summary{list-style-position:inside}
   <div class="titulo">
     <h2>Rendimiento</h2>
     <p class="desc">Cruce de <b>Ventas e ingresos</b> con <b>Compras y gastos</b>: cuánto te deja realmente cada empresa (utilidad operativa, <b>sin IGV</b>), qué parte de las ventas se va en gastos, cuánto necesitas vender para cubrirlos y cuánto dinero entró y salió de verdad (flujo de caja, con IGV porque es el dinero real).</p>
+  </div>
+
+  <div class="card" id="tablero">
+    <div class="tb-cab">
+      <div><h3 id="tb-titulo">Tablero de KPIs</h3><div class="desc" id="tb-sub" style="margin-top:2px">Calculando…</div></div>
+      <div class="fila no-print"><button class="btn btn-sec btn-sm" onclick="document.getElementById('tb-ajustes').toggleAttribute('open')">Ajustes</button><button class="btn btn-sm" onclick="window.print()">Imprimir</button></div>
+    </div>
+    <div id="tb-cuerpo"></div>
+    <details class="tb-aj no-print" id="tb-ajustes"><summary class="desc" style="cursor:pointer">Ajustes del tablero (supuestos)</summary><div id="tb-aj-form"></div></details>
   </div>
 
   <div class="card">
@@ -192,6 +243,86 @@ async function cargar(){
     D=d;pintar();
   }catch(e){toast(e.message);document.getElementById('kpis').innerHTML=`<div class="vacio">${esc(e.message)}</div>`;}
   cargarMes();
+}
+
+
+// ══ TABLERO DE KPIs ══════════════════════════════════════════════════════
+// Una hoja con lo esencial por empresa: ventas, margen, compras, deuda, caja y promoción.
+// Cada número con su meta y color (verde = bien, ámbar = atento, rojo = actuar).
+let TB=null;
+const solesK=n=>n==null?'—':(n<0?'− ':'')+'S/ '+Math.abs(Math.round(n)).toLocaleString('es-PE');
+const vez=n=>n==null?'—':Number(n).toLocaleString('es-PE',{maximumFractionDigits:2})+'×';
+const fechaTxt=f=>f?f.split('-').reverse().join('/'):'';
+async function cargarTablero(){
+  try{TB=await api('/api/rendimiento/tablero');pintarTablero();}
+  catch(e){document.getElementById('tb-cuerpo').innerHTML=`<div class="vacio">${esc(e.message)}</div>`;document.getElementById('tb-sub').textContent='';}
+}
+function filasTablero(c){
+  const cel=(v,s,e)=>({v,s,e});
+  return [
+    ['¿Cómo van las ventas?'],
+    ['Ventas del mes','Con IGV, hasta hoy, contra la meta del mes',x=>{const e=x.ventas_mes>=x.esperado_hoy?'ok':x.ventas_mes>=x.esperado_hoy*0.85?'warn':'bad';
+      return cel(solesK(x.ventas_mes),(x.avance_pct==null?'—':pct(x.avance_pct))+' de '+solesK(x.meta)+(x.meta_manual?' (meta tuya)':''),e);},
+      'Ir al ritmo: a hoy, la parte del mes que ya pasó'],
+    ['Te falta vender','Por día, para llegar a la meta',x=>cel(solesK(x.falta_por_dia)+'/día',x.piso?'Para no perder: '+solesK(x.piso)+' al mes':'',x.falta_por_dia<=0?'ok':null),'El piso es tu punto de equilibrio (gastos ÷ margen)'],
+    ['Crecimiento','Últimos 3 meses vs mismos meses del año pasado',x=>{const v=x.crec_ano_pct??x.crec_trim_pct;return cel(v==null?'—':(v>0?'+':'')+pct(v),'vs 3 meses anteriores: '+(x.crec_trim_pct==null?'—':(x.crec_trim_pct>0?'+':'')+pct(x.crec_trim_pct)),v==null?null:v>0?'ok':v>-5?'warn':'bad');},'Que crezca'],
+    ['¿Gano plata?'],
+    ['Margen bruto','Sin IGV: (venta − costo) ÷ venta, últimos 3 meses',x=>cel(pct(x.margen_pct),'3 meses antes: '+pct(x.margen_pct_antes),x.margen_pct==null||x.margen_pct_antes==null?null:x.margen_pct>=x.margen_pct_antes-1?'ok':x.margen_pct>=x.margen_pct_antes-3?'warn':'bad'),'Que no baje'],
+    ['Utilidad operativa','Margen − todos los gastos, promedio mensual',x=>x.utilidad_prom==null?cel('—','faltan gastos anotados',null):cel(solesK(x.utilidad_prom)+'/mes',pct(x.utilidad_pct)+' de las ventas',x.utilidad_prom<0?'bad':x.utilidad_pct>=c.utilidad_min_pct?'ok':'warn'),'Positiva; '+c.utilidad_min_pct+' % de las ventas o más'],
+    ['Punto de equilibrio','Lo mínimo que debes vender al mes',x=>{const prom=x.ventas_3m/3;return cel(solesK(x.piso)+'/mes','vendes en promedio '+solesK(prom),x.piso==null?null:prom>=x.piso*1.2?'ok':prom>=x.piso?'warn':'bad');},'Vender 20 % por encima'],
+    ['¿Cuánto debo comprar?'],
+    ['Días de inventario','Stock al costo ÷ costo de lo que vendes por día',x=>cel(x.dias_inventario==null?'—':x.dias_inventario+' días','stock '+solesK(x.inventario)+(x.en_camino?' + en camino '+solesK(x.en_camino):''),x.dias_inventario==null?null:x.dias_inventario>c.dias_inventario*2?'bad':x.dias_inventario>c.dias_inventario*1.4||x.dias_inventario<c.dias_inventario*0.6?'warn':'ok'),'Cerca de '+c.dias_inventario+' días'],
+    ['Compras ÷ costo vendido','Últimos 3 meses. Más de 1 = estás acumulando stock',x=>cel(vez(x.compras_vs_costo),'compraste '+solesK(x.compras_3m),x.compras_vs_costo==null?null:x.compras_vs_costo>1.5?'bad':x.compras_vs_costo>1.2||x.compras_vs_costo<0.6?'warn':'ok'),'Entre 0.8 y 1.2'],
+    ['Retorno del inventario','Margen de 12 meses ÷ stock: soles de margen por cada sol en stock',x=>cel(vez(x.gmroi),'',x.gmroi==null?null:x.gmroi>=2?'ok':x.gmroi>=1?'warn':'bad'),'2× o más'],
+    ['¿Cuánta deuda aguanto?'],
+    ['Pagos de deuda ÷ cobros','Lo que pagas este mes de tarjetas ÷ lo que cobras en un mes',x=>cel(pct(x.cuota_pct),solesK(x.pagos_deuda_mes)+' de '+solesK(x.cobros_mes),x.cuota_pct==null?null:x.cuota_pct<=c.cuota_max_pct?'ok':x.cuota_pct<=50?'warn':'bad'),'Hasta '+c.cuota_max_pct+' %'],
+    ['Deuda ÷ utilidad del año','Deuda total ÷ utilidad operativa de 12 meses',x=>cel(x.deuda_x_utilidad==null?(x.deuda_total?'sin utilidad':'—'):vez(x.deuda_x_utilidad),'deuda '+solesK(x.deuda_total),x.deuda_x_utilidad==null?(x.deuda_total?'warn':null):x.deuda_x_utilidad<=c.deuda_max_x_utilidad?'ok':x.deuda_x_utilidad<=2?'warn':'bad'),'Hasta '+c.deuda_max_x_utilidad+'× (más de 2× es peligro)'],
+    ['Colchón','Dinero ÷ gastos fijos del mes',x=>cel(x.colchon_meses==null?'—':x.colchon_meses+' meses',x.dinero==null?'sin saldos anotados':'dinero '+solesK(x.dinero)+(x.saldo_fecha?' ('+fechaTxt(x.saldo_fecha)+')':''),x.colchon_meses==null?null:x.colchon_meses>=3?'ok':x.colchon_meses>=1.5?'warn':'bad'),'3 a 6 meses'],
+    ['¿Entra la plata? ¿Promociono?'],
+    ['Cobro','Cobrado ÷ vendido (3 meses) y días que tardan en pagarte',x=>cel(pct(x.cobro_pct),x.dias_cobro==null?'':x.dias_cobro+' días de ventas por cobrar',x.cobro_pct==null?null:x.cobro_pct>=90&&(x.dias_cobro??0)<=15?'ok':x.cobro_pct>=75?'warn':'bad'),'90 % o más; 15 días o menos'],
+    ['Presupuesto de promoción','Lo que puedes gastar al mes sin bajar de la utilidad mínima',x=>cel(x.promo_presupuesto==null?'—':solesK(x.promo_presupuesto)+'/mes','hoy gastas '+solesK(x.promo_prom)+'/mes'+(x.promo_ventas_por_sol?' · S/ '+x.promo_ventas_por_sol+' vendidos por cada S/ 1':''),null),'Hasta '+c.promo_max_pct+' % de las ventas']
+  ];
+}
+function pintarTablero(){
+  const d=TB,c=d.cfg,G=d.grupos,emps=['1','2','T'];
+  const nom=g=>g==='T'?'Total':esc(empNom(g));
+  document.getElementById('tb-titulo').textContent='Tablero de KPIs · '+mesTxt(d.mes,true);
+  document.getElementById('tb-sub').innerHTML=`Al ${fechaTxt(d.hoy)} (día ${d.dia} de ${d.dias_mes}). Promedios de los últimos 3 meses completos (${d.meses_ref.ultimos_3.slice().reverse().map(m=>mesTxt(m)).join(', ')}).`;
+  // Las tres decisiones del mes
+  const lin=(g,t)=>`<div><b>${g==='1'?'Diseños':'Christopher'}:</b> ${t}</div>`;
+  const comp=g=>{const x=G[g];if(x.compra_sugerida==null)return 'anota saldos para calcularlo';
+    return `<b>${solesK(x.compra_sugerida)}</b> <span style="color:var(--muted)">(${x.compra_limita==='dinero'?'te limita el dinero: necesitarías '+solesK(x.necesidad):x.necesidad<=0?'tienes stock suficiente':'lo que necesitas para '+c.dias_inventario+' días'})</span>`;};
+  const deu=g=>{const x=G[g];const a=x.deuda_margen==null?'sin utilidad suficiente para endeudarse':x.deuda_margen>0?'puede deber '+solesK(x.deuda_margen)+' más':'ya debe '+solesK(-x.deuda_margen)+' de más';
+    return a+` · cuota: ${x.cuota_margen>=0?'le quedan '+solesK(x.cuota_margen)+' al mes':'pasa el límite por '+solesK(-x.cuota_margen)}`;};
+  const pro=g=>{const x=G[g];return x.promo_presupuesto==null?'faltan gastos anotados':'<b>'+solesK(x.promo_presupuesto)+'</b>/mes'+(x.promo_limita==='utilidad'?' (lo limita la utilidad)':'');};
+  const tot=k=>solesK(G.T[k]);
+  let h=`<div class="tb-dec">
+    <div class="tb-d"><div class="t">1 · Compra sugerida este mes</div><div class="v">${tot('compra_sugerida')}</div><div class="s">${lin('1',comp('1'))}${lin('2',comp('2'))}${G['1'].reserva_renta?`<div>Diseños ya separa ${solesK(G['1'].reserva_renta)} para la renta.</div>`:''}</div></div>
+    <div class="tb-d"><div class="t">2 · Deuda que puedes tolerar</div><div class="v">${G.T.deuda_margen==null?'—':G.T.deuda_margen>0?'+ '+tot('deuda_margen'):'Bájala'}</div><div class="s">${lin('1',deu('1'))}${lin('2',deu('2'))}</div></div>
+    <div class="tb-d"><div class="t">3 · Promoción</div><div class="v">${G.T.promo_presupuesto==null?'—':tot('promo_presupuesto')+'/mes'}</div><div class="s">${lin('1',pro('1'))}${lin('2',pro('2'))}</div></div>
+  </div>`;
+  // Tabla de KPIs
+  h+='<div class="tb-scroll"><table class="tb-tabla"><thead><tr><th>Indicador</th>'+emps.map(g=>`<th>${nom(g)}</th>`).join('')+'<th>Meta</th></tr></thead><tbody>'+
+    filasTablero(c).map(f=>{
+      if(f.length===1)return `<tr class="grupo"><td colspan="5">${f[0]}</td></tr>`;
+      const [k,def,fn,meta]=f;
+      return `<tr><td class="k"><b>${k}</b><div class="sub">${def}</div></td>`+emps.map(g=>{const r=fn(G[g]);return `<td class="tb-c ${r.e||''}"><div class="v">${r.v}</div><div class="s">${r.s||''}</div></td>`;}).join('')+`<td class="m">${meta}</td></tr>`;
+    }).join('')+'</tbody></table></div>';
+  const avisos=[];
+  if(!G['2'].utilidad_prom&&G['2'].utilidad_prom!==0)avisos.push('Christopher todavía no tiene 3 meses con gastos anotados: su utilidad, deuda tolerable y promoción aparecerán cuando los tenga.');
+  if(d.en_camino.length)avisos.push('En camino (aprox., valor de factura sin flete ni impuestos): '+d.en_camino.map(i=>esc(i.factura||i.codigo)+' '+solesK(i.soles)).join(', ')+'.');
+  h+=`<div class="tb-pie">Verde = bien · ámbar = atento · rojo = actuar. Meta automática = (mismo mes del año pasado + promedio de 3 meses) ÷ 2 + ${c.crecimiento_meta_pct} %. Compra sugerida = lo que necesitas para ${c.dias_inventario} días de venta (al costo) − stock − en camino, sin pasar del dinero libre + lo que puedes cargar a tarjetas. Deuda tolerable = ${c.deuda_max_x_utilidad}× la utilidad de 12 meses. ${avisos.join(' ')}</div>`;
+  document.getElementById('tb-cuerpo').innerHTML=h;
+  // Ajustes
+  const campos=[['dias_inventario','Días de inventario que quieres tener'],['utilidad_min_pct','Utilidad mínima (% de ventas)'],['promo_max_pct','Tope de promoción (% de ventas)'],['crecimiento_meta_pct','Crecimiento de la meta automática (%)'],
+    ['meta_1','Meta manual Diseños (S/, vacío = automática)'],['meta_2','Meta manual Christopher (S/, vacío = automática)'],['renta_anual_ultima','Renta anual pagada por Diseños el último año (S/)'],['renta_tasa_pct','Si no: % de la utilidad para reservar renta'],
+    ['deuda_max_x_utilidad','Deuda máxima (veces la utilidad anual)'],['cuota_max_pct','Pagos de deuda máximos (% de cobros)']];
+  document.getElementById('tb-aj-form').innerHTML=`<div class="grid">${campos.map(([k,t])=>`<label>${t}<input type="number" step="any" min="0" id="tbc-${k}" value="${c[k]??''}" ${d.maestro?'':'disabled'}></label>`).join('')}</div>`+
+    (d.maestro?'<div style="margin-top:8px"><button class="btn btn-sm" onclick="guardarAjustesTablero()">Guardar ajustes</button></div>':'<p class="desc">Solo el administrador maestro puede cambiarlos.</p>');
+}
+async function guardarAjustesTablero(){
+  const b={};document.querySelectorAll('#tb-aj-form input').forEach(i=>{b[i.id.slice(4)]=i.value;});
+  try{await api('/api/rendimiento/tablero-config','PUT',b);toast('Ajustes guardados',1);cargarTablero();}catch(e){toast(e.message);}
 }
 
 // ── Este mes: ingresos vs egresos acumulados y proyección al cierre ──
@@ -424,7 +555,7 @@ async function guardarConfig(){
 new MutationObserver(()=>{if(D){pintarGrafico(D.resultado[grupoPrincipal()]);pintarCascada(grupoPrincipal());pintarFlujo();}if(M)pintarMes();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 
 document.getElementById('f-hasta').value=hoyMes();
-cargar();
+cargar();cargarTablero();
 </script>
 </body>
 </html>

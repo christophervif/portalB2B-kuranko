@@ -330,6 +330,7 @@ details.config summary{cursor:pointer;font-size:11px;font-weight:600;color:var(-
       <label class="f">Monto estimado<input id="fx-monto" type="number" step="0.01" min="0.01" required inputmode="decimal"></label>
       <label class="f">Cuenta habitual (opcional)<select id="fx-cuenta"></select></label>
       <div class="full sub" id="fx-ayuda"></div>
+      <label class="chk full"><input type="checkbox" id="fx-auto"> <span><b>Se cobra solo</b> (débito automático o suscripción): el pago se registra solo en su fecha, con la cuenta habitual y el monto estimado</span></label>
       <label class="chk full oculto" id="fx-activo-caja"><input type="checkbox" id="fx-activo" checked> Activo (desmárcalo cuando ya no se pague, p. ej. si dejas el local)</label>
     </div>
     <div class="pie-modal"><span style="flex:1"></span>
@@ -702,7 +703,7 @@ async function cambiarPago(id,v){
 let CAP=null;
 async function cargarCapacidad(){
   try{CAP=await api('/api/gastos/capacidad'+(EMPRESA?'?empresa='+EMPRESA:''));pintarCapacidad();
-    const t=CAP.tipo_cambio;document.getElementById('tc-info').textContent=t&&t.valor?'Dólar: S/ '+(+t.valor).toFixed(3)+' ('+t.fuente+')':'';
+    const t=CAP.tipo_cambio;const ti=document.getElementById('tc-info');ti.textContent=t&&t.valor?'Dólar: S/ '+(+t.valor).toFixed(3)+' ('+t.fuente+')':'';ti.title=t&&t.errores&&t.errores.length?'No se pudo actualizar: '+t.errores.join(' · '):'';
     if(!MOV)cargarMovimientos();}
   catch(e){document.getElementById('cap').innerHTML=`<div class="vacio">${esc(e.message)}</div>`;}
 }
@@ -766,7 +767,7 @@ function pintarCapacidad(){
     const cobroMes=(r.ingreso_dia||0)*30, kms=[], deudaT=tjs.reduce((a,t)=>a+(t.usado||0),0);
     const mc=r.mes_caja;
     if(mc&&(mc.ingresos||mc.egresos)){const neto=mc.ingresos-mc.egresos,cierre=(mc.ingresos_cierre??mc.ingresos)-(mc.egresos_cierre??mc.egresos);
-      kms.push({t:'Flujo del mes',v:(neto<0?'− ':'+ ')+solesC(Math.abs(neto)),o:'Objetivo: que entre más de lo que sale',e:cierre>=0&&neto>=0?'ok':cierre>=0?'warn':'bad',p:mc.ingresos+mc.egresos>0?mc.ingresos/(mc.ingresos+mc.egresos)*100:0,
+      kms.push({t:'Flujo del mes',v:(neto<0?'− ':'+ ')+solesC(Math.abs(neto)),o:'Objetivo: que entre más de lo que sale',e:neto<0?'bad':cierre<0?'warn':'ok',p:mc.ingresos+mc.egresos>0?mc.ingresos/(mc.ingresos+mc.egresos)*100:0,
         d:'Entró '+soles(mc.ingresos)+', salió '+soles(mc.egresos)+'. Al cierre: '+(cierre<0?'− ':'+ ')+soles(Math.abs(cierre))+'.'});}
     if(r.saldo&&r.fijos_mensual>0){const m=r.saldo.estimado/r.fijos_mensual;
       kms.push({t:'Colchón',v:(m<0?0:m).toFixed(1)+' meses',o:'Objetivo: mínimo 3, ideal 6 meses',e:m>=3?'ok':m>=1.5?'warn':'bad',p:Math.min(100,Math.max(0,m/6*100)),d:'Meses de gastos fijos ('+soles(r.fijos_mensual)+'/mes) que cubre su dinero si dejara de cobrar.'});}
@@ -931,7 +932,8 @@ function pintarFijos(){
   document.getElementById('fijos-titulo').textContent=TODOS_FIJOS?'Todos los gastos fijos':'Gastos fijos de '+mesTxt(mes);
   const r=F.resumen;
   document.getElementById('fijos-resumen').innerHTML=TODOS_FIJOS?'Lista de gastos fijos definidos. Desactiva los que ya no se pagan.':
-    (r.n?`<b>${r.pagados} de ${r.n}</b> pagados · pagado <b>${soles(r.pagado)}</b> · pendiente estimado <b>${soles(r.pendiente)}</b>${r.pendiente_usd?` + US$ ${r.pendiente_usd.toLocaleString('es-PE')}`:''}`:'');
+    (r.n?`<b>${r.pagados} de ${r.n}</b> pagados · pagado <b>${soles(r.pagado)}</b> · pendiente estimado <b>${soles(r.pendiente)}</b>${r.pendiente_usd?` + US$ ${r.pendiente_usd.toLocaleString('es-PE')}`:''}`:'')+
+    (()=>{const v=F.fijos.filter(f=>f.activo&&!f.pagado&&f.vence<=hoy);return !TODOS_FIJOS&&v.length?` <button class="btn btn-sm" style="margin-left:8px" onclick="pagarVencidos()">Marcar ${v.length} vencido${v.length===1?'':'s'} como pagado${v.length===1?'':'s'}</button>`:'';})();
   if(!F.fijos.length){document.getElementById('fijos').innerHTML=`<div class="vacio">${TODOS_FIJOS?'Aún no hay gastos fijos.':'No hay gastos fijos que toquen este mes.'} Agrega los que se repiten (alquiler, planilla, servicios, licencias anuales…) con <b>+ Nuevo gasto fijo</b>.</div>`;return;}
   if(TODOS_FIJOS){
     document.getElementById('fijos').innerHTML='<table><thead><tr><th>Gasto fijo</th><th>Empresa</th><th>Frecuencia</th><th>Próximo pago</th><th class="num">Monto estimado</th><th>Cuenta habitual</th><th></th></tr></thead><tbody>'+
@@ -947,11 +949,20 @@ function pintarFijos(){
       const vencido=!f.pagado&&f.vence<hoy;
       const estado=f.pagado?'<span class="chip ok-c">✓ pagado</span>':vencido?'<span class="chip bad-c">vencido</span>':'<span class="chip warn">pendiente</span>';
       const pago=f.pagado?f.pagos.map(p=>`${fechaTxt(p.fecha)} · <b>${soles(p.monto_pen)}</b><div class="sub">${esc(p.cuenta_nombre)}${p.cuenta_company_id&&p.cuenta_company_id!==p.company_id?' · pagó '+esc(empCorto(p.cuenta_company_id)):''}</div>`).join(''):'<span class="sub">—</span>';
-      return `<tr><td>${estado}</td><td><b>${esc(f.nombre)}</b>${f.frecuencia>1?` <span class="chip neu">${frecTxt(f.frecuencia)}</span>`:''}<div class="sub">${esc(f.categoria||'')}${f.proveedor?' · '+esc(f.proveedor):''}</div></td>
+      return `<tr><td>${estado}</td><td><b>${esc(f.nombre)}</b>${f.frecuencia>1?` <span class="chip neu">${frecTxt(f.frecuencia)}</span>`:''}${f.auto?' <span class="chip neu" title="Se registra solo en su fecha">automático</span>':''}<div class="sub">${esc(f.categoria||'')}${f.proveedor?' · '+esc(f.proveedor):''}</div></td>
         <td>${empChip(f.company_id)}</td><td style="white-space:nowrap">${fechaTxt(f.vence)}</td>
         <td class="num">${f.moneda==='USD'?'US$ '+f.monto.toLocaleString('es-PE',{minimumFractionDigits:2}):soles(f.monto)}</td><td>${pago}</td>
         <td style="white-space:nowrap">${f.pagado?'':`<button class="btn btn-sm" onclick="pagarFijo(${f.id})">Registrar pago</button>`}<button class="btn-ico" title="Editar gasto fijo" onclick="abrirFijo(${f.id})">✏️</button></td></tr>`;
     }).join('')+'</tbody></table>';
+}
+// Registra de una vez los vencidos con su monto estimado y cuenta habitual (se pueden corregir después)
+async function pagarVencidos(){
+  const hoy=hoyLima(),v=FIJOS.fijos.filter(f=>f.activo&&!f.pagado&&f.vence<=hoy);
+  if(!v.length)return;
+  if(!confirm('Se registrarán como pagados, con su monto estimado y su cuenta habitual:\n\n'+v.map(f=>'· '+f.nombre+' — '+(f.moneda==='USD'?'US$ '+f.monto:soles(f.monto))).join('\n')+'\n\nLuego puedes corregir el monto o la cuenta en la lista de gastos. ¿Continuar?'))return;
+  try{const r=await api('/api/gastos/fijos/pagar-vencidos','POST',{mes:FIJOS.mes,empresa:EMPRESA||''});
+    toast(r.pagados.length+' registrado'+(r.pagados.length===1?'':'s')+(r.sin_cuenta.length?' · sin cuenta habitual (regístralos a mano): '+r.sin_cuenta.join(', '):''),!!r.sin_cuenta.length);
+    cargar();}catch(e){toast(e.message,true);}
 }
 function pagarFijo(id){const f=FIJOS.fijos.find(x=>x.id===id);if(f)abrirForm(null,false,f);}
 function setFijoEmp(id){FIJO_EMP=+id;document.querySelectorAll('#fx-emp button').forEach(b=>b.classList.toggle('on',+b.dataset.v===FIJO_EMP));}
@@ -971,7 +982,7 @@ function abrirFijo(id){
   set('fx-nombre',f?f.nombre:'');set('fx-categoria',f?f.categoria_id:'');set('fx-proveedor',f?f.proveedor:'');
   set('fx-frec',f?f.frecuencia:1);set('fx-desde',f?f.desde_mes:document.getElementById('f-mes').value);set('fx-dia',f?f.dia:1);
   set('fx-moneda',f?f.moneda:'PEN');set('fx-monto',f?f.monto:'');set('fx-cuenta',f?f.cuenta_ref||'':'');
-  document.getElementById('fx-activo').checked=!f||!!f.activo;document.getElementById('fx-activo-caja').classList.toggle('oculto',!f);
+  document.getElementById('fx-activo').checked=!f||!!f.activo;document.getElementById('fx-auto').checked=!!(f&&f.auto);document.getElementById('fx-activo-caja').classList.toggle('oculto',!f);
   FIJO_EMP=null;if(f)setFijoEmp(f.company_id);else if(EMPRESA)setFijoEmp(EMPRESA);
   ayudaFrec();
   document.getElementById('modal-fijo').classList.add('on');setTimeout(()=>document.getElementById('fx-nombre').focus(),50);
@@ -982,7 +993,7 @@ async function guardarFijo(ev){
   if(!FIJO_EMP)return toast('Elige la empresa',true);
   const v=k=>document.getElementById(k).value;
   const body={nombre:v('fx-nombre'),company_id:FIJO_EMP,categoria_id:v('fx-categoria'),proveedor:v('fx-proveedor'),frecuencia:v('fx-frec'),
-    desde_mes:v('fx-desde'),dia:v('fx-dia'),moneda:v('fx-moneda'),monto:v('fx-monto'),cuenta_ref:v('fx-cuenta'),activo:document.getElementById('fx-activo').checked?1:0};
+    desde_mes:v('fx-desde'),dia:v('fx-dia'),moneda:v('fx-moneda'),monto:v('fx-monto'),cuenta_ref:v('fx-cuenta'),activo:document.getElementById('fx-activo').checked?1:0,auto:document.getElementById('fx-auto').checked?1:0};
   if(FIJO_EDIT)body.id=FIJO_EDIT;
   try{await api('/api/gastos/fijos','POST',body);toast(FIJO_EDIT?'Gasto fijo actualizado':'Gasto fijo agregado');cerrarFijo();cargarFijos();}
   catch(e){toast(e.message,true);}

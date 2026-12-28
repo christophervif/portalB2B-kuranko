@@ -252,24 +252,93 @@ module.exports = function registrarRendimiento({ app, authAdmin, requiereModulo,
   });
 
   // ── Tablero de KPIs: detalle para calcular en la página ──
+  async function armarTablero() {
+    const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10), mes = hoy.slice(0, 7);
+    const meses = []; for (let i = 15; i >= 0; i--) meses.push(mesMenos(mes, i));
+    const desde = meses[0] + '-01', fin = mes + '-' + ultimoDia(mes);
+    const [serie, gastos, cap, marcas, cobrar, camino, cfg, bancos] = await Promise.all([
+      serieAgrupada({ desde, hasta: fin, empresa: null, agrupar: 'mes' }),
+      gastosMensuales({ desde, hasta: fin, empresa: null }),
+      gastosMensuales.capacidad(null), gastosMensuales.inventarioMarcas(), gastosMensuales.porCobrarLista(),
+      gastosMensuales.enCamino(), gastosMensuales.leerCfgTablero(), gastosMensuales.resumenBancos().catch(() => null)
+    ]);
+    const cfgIgv = serie.config_igv || null;
+    const rend = calcularRendimiento({ meses, filasVentas: serie.filas, gastos, empresa: null, mesEnCurso: mes, empresasIGV: cfgIgv ? cfgIgv.empresas_igv : null });
+    return { hoy, mes, dia: +hoy.slice(8, 10), dias_mes: ultimoDia(mes), meses, cfg, gastos,
+      detalle: detalleTablero({ hoy, meses, serie, rend, gastos, cap, marcas, cobrar, bancos, camino }),
+      empresas: Object.entries(EMPRESAS_BI).map(([id, nombre]) => ({ id: +id, nombre })),
+      en_camino: camino.items || [], tipo_cambio: cap.tipo_cambio || null };
+  }
   app.get('/api/rendimiento/tablero', authAdmin, mRend, async (req, res) => {
     try {
       if (!gastosMensuales.capacidad || !gastosMensuales.inventarioMarcas) return res.status(501).json({ error: 'Actualiza modulos/gastos.js' });
+      const { gastos, ...t } = await armarTablero();
+      res.json({ ...t, maestro: !!(req.admin && req.admin.maestro), consultor: !!(gastosMensuales.consultarIA) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+
+  // ── Desglose de un KPI por marca / producto / cliente ──
+  app.get('/api/rendimiento/desglose', authAdmin, mRend, async (req, res) => {
+    try {
+      if (!gastosMensuales.desglose) return res.status(501).json({ error: 'Actualiza modulos/gastos.js' });
       const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10), mes = hoy.slice(0, 7);
-      const meses = []; for (let i = 15; i >= 0; i--) meses.push(mesMenos(mes, i));
-      const desde = meses[0] + '-01', fin = mes + '-' + ultimoDia(mes);
-      const [serie, gastos, cap, marcas, cobrar, camino, cfg, bancos] = await Promise.all([
-        serieAgrupada({ desde, hasta: fin, empresa: null, agrupar: 'mes' }),
-        gastosMensuales({ desde, hasta: fin, empresa: null }),
-        gastosMensuales.capacidad(null), gastosMensuales.inventarioMarcas(), gastosMensuales.porCobrarLista(),
-        gastosMensuales.enCamino(), gastosMensuales.leerCfgTablero(), gastosMensuales.resumenBancos().catch(() => null)
-      ]);
-      const cfgIgv = serie.config_igv || null;
-      const rend = calcularRendimiento({ meses, filasVentas: serie.filas, gastos, empresa: null, mesEnCurso: mes, empresasIGV: cfgIgv ? cfgIgv.empresas_igv : null });
-      res.json({ hoy, mes, dia: +hoy.slice(8, 10), dias_mes: ultimoDia(mes), meses, cfg,
-        detalle: detalleTablero({ hoy, meses, serie, rend, gastos, cap, marcas, cobrar, bancos, camino }),
-        empresas: Object.entries(EMPRESAS_BI).map(([id, nombre]) => ({ id: +id, nombre })),
-        en_camino: camino.items || [], tipo_cambio: cap.tipo_cambio || null, maestro: !!(req.admin && req.admin.maestro) });
+      const p = String(req.query.periodo || 'mes');
+      let desde, hasta = hoy;
+      if (p === 'mes') desde = mes + '-01';
+      else if (p === 'mes_ant') { const m = mesMenos(mes, 1); desde = m + '-01'; hasta = m + '-' + ultimoDia(m); }
+      else if (p === '3m') { desde = mesMenos(mes, 3) + '-01'; const m = mesMenos(mes, 1); hasta = m + '-' + ultimoDia(m); }
+      else if (p === '12m') desde = new Date(Date.parse(hoy) - 364 * 864e5).toISOString().slice(0, 10);
+      else return res.status(400).json({ error: 'Periodo inválido' });
+      const empresa = ['1', '2'].includes(String(req.query.empresa)) ? +req.query.empresa : null;
+      const marca = req.query.marca ? String(req.query.marca).slice(0, 80) : null;
+      const cliente = req.query.cliente != null && req.query.cliente !== '' ? +req.query.cliente : null;
+      res.json({ periodo: p, ...(await gastosMensuales.desglose({ desde, hasta, empresa, dim: String(req.query.dim || 'marca'), marca, cliente })) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+
+  // ── Consultor de IA: revisa el tablero y lo que hay detrás y propone acciones ──
+  const PROMPT_CONSULTOR = `Eres un consultor de negocios y finanzas para pymes del Perú. Asesoras a Christopher, dueño de dos empresas que venden bicicletas, componentes y accesorios de ciclismo (marca comercial Kuranko; tienda y venta a talleres/tiendas B2B): "Diseños Corporativos SAC" (paga IGV y renta anual) y "Christopher Villasante F." (persona natural). Christopher no retira dinero; a veces una empresa le presta a la otra. Las compras son en buena parte importaciones (pagadas en dólares, con tarjeta o transferencia).
+Te paso en JSON: los indicadores del tablero (ya calculados, en soles; ventas con IGV), los ajustes (metas), 16 meses de ventas/margen/gastos por empresa, tarjetas y cuentas, gastos por categoría, resúmenes de bancos, y el detalle de marcas, productos estancados, lentos y que se agotan, clientes que dejaron de comprar, mejores clientes y ventas por cobrar. "excluidos" son datos que el usuario quitó a propósito del tablero (meses atípicos, etc.): no los uses para conclusiones.
+Analiza todo y responde ÚNICAMENTE un JSON con esta forma:
+{"resumen":string (3 a 5 frases, directo, cómo está el negocio y lo más urgente),
+"semaforo":[{"tema":"Ventas"|"Rentabilidad"|"Inventario"|"Deuda"|"Caja"|"Cobranza","estado":"bien"|"atento"|"mal","nota":string corta con el número clave}],
+"acciones":[{"prioridad":1|2|3 (1 = esta semana),"tipo":"vender"|"liquidar"|"comprar"|"no_comprar"|"cobrar"|"precios"|"promocion"|"deuda"|"gastos"|"clientes","empresa":"Diseños"|"Christopher"|"Ambas","titulo":string (acción concreta, con nombres de marcas, productos o clientes),"por_que":string (con los números de los datos que la justifican),"como":[string] (2 a 4 pasos prácticos),"impacto":string (estimado en soles o en el indicador, prudente),"kpi":string (indicador que mejora)}],
+"no_hacer":[string] (1 a 3 cosas que conviene evitar ahora, con razón),
+"datos_que_faltan":[string] (lo que falta registrar para asesorar mejor)}
+Reglas: entre 5 y 9 acciones ordenadas por prioridad. Usa solo los datos que te paso; no inventes cifras; si estimas, dilo ("aprox."). Para liquidar, propone descuento razonable sin vender bajo el costo salvo que el producto lleve más de un año sin venderse. Considera la caja y la deuda antes de recomendar comprar. Escribe en español de Perú, simple y sin tecnicismos.`;
+  const redondear = v => Array.isArray(v) ? v.map(redondear) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x != null).map(([k, x]) => [k, redondear(x)])) : typeof v === 'number' ? Math.round(v * 100) / 100 : v;
+  app.get('/api/rendimiento/consultor', authAdmin, mRend, async (req, res) => {
+    try {
+      if (!gastosMensuales.consultas) return res.json({ consultas: [] });
+      if (req.query.id) { const [c] = await gastosMensuales.consultas(+req.query.id); return c ? res.json(c) : res.status(404).json({ error: 'No existe' }); }
+      res.json({ consultas: await gastosMensuales.consultas() });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+  app.post('/api/rendimiento/consultor', authAdmin, mRend, async (req, res) => {
+    try {
+      if (!(req.admin && req.admin.maestro)) return res.status(403).json({ error: 'Solo el administrador maestro puede pedir una consulta' });
+      if (!gastosMensuales.consultarIA) return res.status(501).json({ error: 'Actualiza modulos/gastos.js' });
+      const b = req.body || {}, pregunta = String(b.pregunta || '').slice(0, 500);
+      const [t, ctx] = await Promise.all([armarTablero(), gastosMensuales.contextoConsultor()]);
+      const excl = b.excluidos && typeof b.excluidos === 'object' ? b.excluidos : {};
+      const mesesEx = new Set(Array.isArray(excl.mes) ? excl.mes : []);
+      const emp = {};
+      for (const [g, D] of Object.entries(t.detalle)) {
+        emp[EMPRESAS_BI[g]] = {
+          meses: D.meses.filter(m => !mesesEx.has(m.mes)).map(m => ({ mes: m.mes + (m.en_curso ? ' (en curso, día ' + t.dia + ' de ' + t.dias_mes + ')' : ''), ventas: m.ventas,
+            margen_pct: m.base_neta > 0 ? Math.round(m.margen_neto / m.base_neta * 1000) / 10 : null, compras: m.compras, cobrado: m.ingresos, gastos: m.gastos, utilidad: m.utilidad, promocion: m.promo })),
+          dinero_en_cuentas: D.dinero, fecha_saldos: D.saldo_fecha, gastos_fijos_mes: D.fijos_mes, prestamo_neto_con_la_otra_empresa: D.prestamo_neto,
+          tarjetas: D.tarjetas, mercaderia_en_camino: D.en_camino, por_cobrar_total: D.por_cobrar_total,
+          bancos_90_dias: D.bancos ? { por_tipo: D.bancos.categorias, ultimos_estados: D.bancos.estados } : null };
+      }
+      const cats = {};
+      (t.gastos.por_categoria || []).filter(r => r.mes >= mesMenos(t.mes, 3)).forEach(r => { const k = EMPRESAS_BI[r.company_id] || 'Sin empresa'; cats[k] = cats[k] || {}; cats[k][r.categoria] = Math.round(((cats[k][r.categoria] || 0) + (+r.total || 0)) * 100) / 100; });
+      const datos = redondear({ hoy: t.hoy, ajustes: t.cfg, indicadores_tablero: b.kpis || null, excluidos: excl, empresas: emp,
+        gastos_por_categoria_ultimos_3_meses: cats, tipo_de_cambio: t.tipo_cambio && t.tipo_cambio.valor, ...ctx });
+      const prompt = PROMPT_CONSULTOR + (pregunta ? `\n\nAdemás, el usuario pregunta: "${pregunta}". Responde a eso dentro del resumen y las acciones.` : '') + '\n\nDATOS:\n' + JSON.stringify(datos);
+      const r = await gastosMensuales.consultarIA(prompt);
+      const id = await gastosMensuales.guardarConsulta({ creado_por: (req.admin && (req.admin.usuario || req.admin.nombre || req.admin.email)) || '', ia: r.ia, pregunta, resultado: r.datos });
+      res.json({ id, ia: r.ia, pregunta, resultado: r.datos });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
   app.put('/api/rendimiento/tablero-config', authAdmin, mRend, async (req, res) => {

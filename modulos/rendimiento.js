@@ -177,6 +177,144 @@ function calcularRendimiento({ meses, filasVentas, gastos, empresa, mesEnCurso, 
   };
 }
 
+// ═══ TABLERO DE KPIs (una hoja) ═══════════════════════════════════════════
+// Función pura: recibe los datos ya leídos y devuelve los números de cada KPI por
+// grupo ('1' Diseños, '2' Christopher, 'T' total). La página pone colores y textos.
+//   serie:  filas de ventas-bi por mes y empresa (ventas, ingresos, margen, compras…)
+//   rend:   calcularRendimiento (utilidad por mes, punto de equilibrio)
+//   gastos: gastosMensuales (por categoría, para el gasto en promoción)
+//   cap:    capacidad de Compras y gastos (saldos, tarjetas, por cobrar, préstamos)
+//   inv:    inventario al costo por empresa; camino: mercadería en camino (aprox.)
+function calcularTablero({ hoy, serie, rend, gastos, cap, inv, camino, cfg }) {
+  const mes = hoy.slice(0, 7), diasMes = ultimoDia(mes), diaHoy = +hoy.slice(8, 10);
+  const m = k => mesMenos(mes, k);
+  const full3 = [1, 2, 3].map(m), prev3 = [4, 5, 6].map(m), ly3 = [13, 14, 15].map(m), full12 = [...Array(12)].map((_, i) => m(i + 1));
+  const suma = (g, meses, campo) => serie.filas.filter(f => meses.includes(f.periodo) && (g === 'T' || String(f.company_id) === g))
+    .reduce((a, f) => a + (+f[campo] || 0), 0);
+  const res = g => rend.resultado[g] || [];
+  const capE = g => (cap.empresas || []).find(e => String(e.company_id) === g) || null;
+  const pct = (a, b) => b > 0 ? Math.round(a / b * 1000) / 10 : null;
+  const out = {};
+  const grupos = ['1', '2'];
+  for (const g of grupos) {
+    const x = {};
+    // ── Ventas ──
+    x.ventas_mes = r2(suma(g, [mes], 'ventas'));
+    const avg3 = suma(g, full3, 'ventas') / 3, ly = suma(g, [m(12)], 'ventas');
+    const metaAuto = (ly > 0 ? (ly + avg3) / 2 : avg3) * (1 + (+cfg.crecimiento_meta_pct || 0) / 100);
+    x.meta = r2(cfg['meta_' + g] > 0 ? +cfg['meta_' + g] : metaAuto); x.meta_manual = cfg['meta_' + g] > 0;
+    x.meta_base = { mismo_mes_ano_pasado: r2(ly), promedio_3_meses: r2(avg3) };
+    x.esperado_hoy = r2(x.meta * diaHoy / diasMes);
+    x.avance_pct = pct(x.ventas_mes, x.meta);
+    x.falta_por_dia = r2(Math.max(0, x.meta - x.ventas_mes) / Math.max(1, diasMes - diaHoy + 1));
+    const eq = (rend.equilibrio || {})[g] || {};
+    const v3 = suma(g, full3, 'ventas'), vn3 = suma(g, full3, 'ventas_netas');
+    x.piso = eq.ventas_equilibrio_total ? r2(eq.ventas_equilibrio_total * (vn3 > 0 ? v3 / vn3 : 1)) : null;   // en ventas con IGV
+    x.crec_ano_pct = pct(v3 - suma(g, ly3, 'ventas'), suma(g, ly3, 'ventas'));
+    x.crec_trim_pct = pct(v3 - suma(g, prev3, 'ventas'), suma(g, prev3, 'ventas'));
+    x.ventas_3m = r2(v3);
+    // ── Margen y utilidad ──
+    x.margen_pct = pct(suma(g, full3, 'margen_neto'), suma(g, full3, 'base_neta'));
+    x.margen_pct_antes = pct(suma(g, prev3, 'margen_neto'), suma(g, prev3, 'base_neta'));
+    const r3 = res(g).filter(r => full3.includes(r.mes) && r.utilidad != null);
+    x.utilidad_prom = r3.length ? r2(r3.reduce((a, r) => a + r.utilidad, 0) / r3.length) : null;
+    x.ventas_netas_prom = r2(vn3 / 3);
+    x.utilidad_pct = x.utilidad_prom != null ? pct(x.utilidad_prom, x.ventas_netas_prom) : null;
+    const r12 = res(g).filter(r => full12.includes(r.mes) && r.utilidad != null);
+    x.utilidad_12m = r12.length ? r2(r12.reduce((a, r) => a + r.utilidad, 0) / r12.length * 12) : null;   // anualizada
+    x.meses_con_gastos = r12.length;
+    // ── Inventario y compras ──
+    x.inventario = r2(((inv || {})[g] || {}).costo || 0);
+    x.en_camino = r2((camino || {})[g] || 0);
+    const costo3 = suma(g, full3, 'base_margen') - suma(g, full3, 'margen');
+    x.costo_dia = r2(costo3 / 90);
+    x.dias_inventario = x.costo_dia > 0 ? Math.round(x.inventario / x.costo_dia) : null;
+    x.compras_3m = r2(suma(g, full3, 'compras'));
+    x.compras_vs_costo = costo3 > 0 ? Math.round(x.compras_3m / costo3 * 100) / 100 : null;
+    x.gmroi = x.inventario > 0 ? Math.round(suma(g, full12, 'margen') / x.inventario * 100) / 100 : null;
+    // ── Caja y deuda ──
+    const c = capE(g);
+    const tjs = (c && c.tarjetas) || [];
+    x.deuda_tarjetas = r2(tjs.reduce((a, t) => a + (t.usado || 0), 0));
+    x.prestamo_neto = c ? (c.prestamo_neto || 0) : 0;
+    x.deuda_total = r2(x.deuda_tarjetas + Math.max(0, -x.prestamo_neto));
+    x.pagos_deuda_mes = c ? r2((c.comprometido || {}).tarjeta || 0) : 0;
+    x.cobros_mes = r2(suma(g, full3, 'ingresos') / 3);
+    x.cuota_pct = pct(x.pagos_deuda_mes, x.cobros_mes);
+    x.deuda_x_utilidad = x.utilidad_12m > 0 ? Math.round(x.deuda_total / x.utilidad_12m * 100) / 100 : null;
+    x.deuda_tolerable = x.utilidad_12m > 0 ? r2(x.utilidad_12m * (+cfg.deuda_max_x_utilidad || 1)) : null;
+    x.deuda_margen = x.deuda_tolerable != null ? r2(x.deuda_tolerable - x.deuda_total) : null;
+    x.cuota_margen = r2((+cfg.cuota_max_pct || 35) / 100 * x.cobros_mes - x.pagos_deuda_mes);
+    x.dinero = c && c.saldo ? r2(c.saldo.estimado) : null;
+    x.saldo_fecha = c && c.saldo ? c.saldo.fecha_foto : null;
+    x.fijos_mes = c ? r2(c.fijos_mensual || 0) : 0;
+    x.colchon_meses = x.dinero != null && x.fijos_mes > 0 ? Math.round(x.dinero / x.fijos_mes * 10) / 10 : null;
+    // ── Cobro ──
+    x.cobro_pct = pct(suma(g, full3, 'ingresos'), v3);
+    x.por_cobrar = c ? r2(c.por_cobrar || 0) : 0;
+    x.dias_cobro = v3 > 0 ? Math.round(x.por_cobrar / (v3 / 90)) : null;
+    // ── Promoción ──
+    const esMkt = r => r.en_resultado && /marketing|publicidad|promoci/i.test(r.categoria || '');
+    const mkt3 = (gastos.por_categoria || []).filter(r => esMkt(r) && full3.includes(r.mes) && String(r.company_id) === g).reduce((a, r) => a + (+r.total || 0), 0);
+    x.promo_prom = r2(mkt3 / 3);
+    x.promo_ventas_por_sol = mkt3 > 0 ? Math.round(v3 / mkt3 * 10) / 10 : null;
+    const tope = (+cfg.promo_max_pct || 5) / 100 * x.ventas_netas_prom;
+    const holgura = x.utilidad_prom != null ? x.utilidad_prom + x.promo_prom - (+cfg.utilidad_min_pct || 0) / 100 * x.ventas_netas_prom : null;
+    x.promo_presupuesto = holgura == null ? null : r2(Math.max(0, Math.min(tope, holgura)));
+    x.promo_limita = holgura == null ? null : holgura < tope ? 'utilidad' : 'tope';
+    // ── Reserva para renta (solo Diseños) ──
+    x.reserva_renta = 0;
+    if (g === '1') {
+      const anio = mes.slice(0, 4), mesesAnio = +mes.slice(5, 7);
+      if (cfg.renta_anual_ultima > 0) x.reserva_renta = r2(cfg.renta_anual_ultima / 12 * mesesAnio);
+      else {
+        const uAnio = res(g).filter(r => r.mes.startsWith(anio) && r.utilidad != null).reduce((a, r) => a + r.utilidad, 0);
+        x.reserva_renta = r2(Math.max(0, uAnio) * (+cfg.renta_tasa_pct || 0) / 100);
+      }
+    }
+    // ── Compra sugerida del mes ──
+    // Necesidad: costo de lo que se vende en los días de cobertura − stock − en camino.
+    // Tope: dinero libre (puede comprar al contado − reserva de renta) + lo que se puede
+    // cargar a tarjetas contando lo que cobra hasta el pago.
+    x.necesidad = r2(Math.max(0, x.costo_dia * (+cfg.dias_inventario || 90) - x.inventario - x.en_camino));
+    const conP = tjs.filter(t => t.puedes_cargar && t.proyeccion);
+    const disp = conP.reduce((a, t) => a + (t.disponible == null ? Infinity : Math.max(0, t.disponible)), 0);
+    x.cargar_tarjeta = conP.length ? r2(Math.min(disp, Math.max(0, Math.min(...conP.map(t => t.proyeccion.con_ventas))))) : 0;
+    x.dinero_libre = c && c.puede_hoy != null ? r2(Math.max(0, c.puede_hoy - x.reserva_renta)) : null;
+    x.tope_compra = x.dinero_libre == null ? null : r2(x.dinero_libre + x.cargar_tarjeta);
+    x.compra_sugerida = x.tope_compra == null ? null : r2(Math.min(x.necesidad, x.tope_compra));
+    x.compra_limita = x.tope_compra == null ? null : x.necesidad <= x.tope_compra ? 'demanda' : 'dinero';
+    out[g] = x;
+  }
+  // ── Total: suma de montos y ratios recalculados ──
+  const A = out['1'], B = out['2'], T = {};
+  const sum = k => (A[k] == null && B[k] == null) ? null : r2((A[k] || 0) + (B[k] || 0));
+  ['ventas_mes', 'meta', 'esperado_hoy', 'falta_por_dia', 'piso', 'ventas_3m', 'utilidad_prom', 'ventas_netas_prom', 'utilidad_12m', 'inventario', 'en_camino',
+    'costo_dia', 'compras_3m', 'deuda_tarjetas', 'deuda_total', 'pagos_deuda_mes', 'cobros_mes', 'dinero', 'fijos_mes', 'por_cobrar', 'promo_prom',
+    'promo_presupuesto', 'reserva_renta', 'necesidad', 'cargar_tarjeta', 'dinero_libre', 'tope_compra', 'compra_sugerida', 'deuda_tolerable', 'deuda_margen', 'cuota_margen']
+    .forEach(k => { T[k] = sum(k); });
+  T.deuda_total = r2(A.deuda_tarjetas + B.deuda_tarjetas);   // los préstamos entre empresas se anulan en el total
+  T.avance_pct = pct(T.ventas_mes, T.meta);
+  const v3T = suma('T', full3, 'ventas');
+  T.crec_ano_pct = pct(v3T - suma('T', ly3, 'ventas'), suma('T', ly3, 'ventas'));
+  T.crec_trim_pct = pct(v3T - suma('T', prev3, 'ventas'), suma('T', prev3, 'ventas'));
+  T.margen_pct = pct(suma('T', full3, 'margen_neto'), suma('T', full3, 'base_neta'));
+  T.margen_pct_antes = pct(suma('T', prev3, 'margen_neto'), suma('T', prev3, 'base_neta'));
+  T.utilidad_pct = T.utilidad_prom != null ? pct(T.utilidad_prom, T.ventas_netas_prom) : null;
+  T.dias_inventario = T.costo_dia > 0 ? Math.round(T.inventario / T.costo_dia) : null;
+  const costo3T = suma('T', full3, 'base_margen') - suma('T', full3, 'margen');
+  T.compras_vs_costo = costo3T > 0 ? Math.round(T.compras_3m / costo3T * 100) / 100 : null;
+  T.gmroi = T.inventario > 0 ? Math.round(suma('T', full12, 'margen') / T.inventario * 100) / 100 : null;
+  T.cuota_pct = pct(T.pagos_deuda_mes, T.cobros_mes);
+  T.deuda_x_utilidad = T.utilidad_12m > 0 ? Math.round(T.deuda_total / T.utilidad_12m * 100) / 100 : null;
+  T.colchon_meses = T.dinero != null && T.fijos_mes > 0 ? Math.round(T.dinero / T.fijos_mes * 10) / 10 : null;
+  T.cobro_pct = pct(suma('T', full3, 'ingresos'), v3T);
+  T.dias_cobro = v3T > 0 ? Math.round(T.por_cobrar / (v3T / 90)) : null;
+  T.promo_ventas_por_sol = T.promo_prom > 0 ? Math.round(v3T / (T.promo_prom * 3) * 10) / 10 : null;
+  out.T = T;
+  return { hoy, mes, dia: diaHoy, dias_mes: diasMes, meses_ref: { ultimos_3: full3, anteriores_3: prev3, ano_pasado_3: ly3 }, grupos: out };
+}
+
 module.exports = function registrarRendimiento({ app, authAdmin, requiereModulo, serieAgrupada, gastosMensuales }) {
   const mRend = requiereModulo('rendimiento');
 
@@ -209,5 +347,31 @@ module.exports = function registrarRendimiento({ app, authAdmin, requiereModulo,
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
-  return { _test: { calcularRendimiento } };
+  // ── Tablero de KPIs: una hoja con lo esencial (ventas, margen, compras, deuda, caja, promoción) ──
+  app.get('/api/rendimiento/tablero', authAdmin, mRend, async (req, res) => {
+    try {
+      if (!gastosMensuales.capacidad) return res.status(501).json({ error: 'Actualiza modulos/gastos.js' });
+      const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10), mes = hoy.slice(0, 7);
+      const meses = []; for (let i = 15; i >= 0; i--) meses.push(mesMenos(mes, i));
+      const desde = meses[0] + '-01', fin = mes + '-' + ultimoDia(mes);
+      const [serie, gastos, cap, inv, camino, cfg] = await Promise.all([
+        serieAgrupada({ desde, hasta: fin, empresa: null, agrupar: 'mes' }),
+        gastosMensuales({ desde, hasta: fin, empresa: null }),
+        gastosMensuales.capacidad(null), gastosMensuales.inventario(), gastosMensuales.enCamino(), gastosMensuales.leerCfgTablero()
+      ]);
+      const cfgIgv = serie.config_igv || null;
+      const rend = calcularRendimiento({ meses, filasVentas: serie.filas, gastos, empresa: null, mesEnCurso: mes, empresasIGV: cfgIgv ? cfgIgv.empresas_igv : null });
+      res.json({ ...calcularTablero({ hoy, serie, rend, gastos, cap, inv, camino, cfg }), cfg,
+        empresas: Object.entries(EMPRESAS_BI).map(([id, nombre]) => ({ id: +id, nombre })),
+        en_camino: camino.items || [], tipo_cambio: cap.tipo_cambio || null, maestro: !!(req.admin && req.admin.maestro) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+  app.put('/api/rendimiento/tablero-config', authAdmin, mRend, async (req, res) => {
+    try {
+      if (!(req.admin && req.admin.maestro)) return res.status(403).json({ error: 'Solo el administrador maestro cambia los ajustes del tablero' });
+      res.json({ ok: true, cfg: await gastosMensuales.guardarCfgTablero(req.body || {}) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+
+  return { _test: { calcularRendimiento, calcularTablero } };
 };

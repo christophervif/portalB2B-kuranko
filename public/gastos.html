@@ -878,6 +878,8 @@ async function subirEstado(inp){
     aplicarEstado(ESTADO.sugerida);
   }catch(e){out.innerHTML=`<span style="color:var(--fg-r)">${esc(e.message)}</span>`;}
 }
+// Christopher paga la tarjeta 1 día antes del último día de pago
+const diaAntes=f=>{if(!f)return f;const d=new Date(f+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-1);return d.toISOString().slice(0,10);};
 function aplicarEstado(ref){
   const r=ESTADO,d=r.datos,out=document.getElementById('sal-ia'),q=sel=>document.querySelector(sel);
   document.querySelectorAll('#sal-tabla input.ia').forEach(i=>i.classList.remove('ia'));
@@ -888,16 +890,31 @@ function aplicarEstado(ref){
       // Si la tarjeta solo trae deuda en dólares, va a las columnas US$
       if(d.moneda==='USD'&&d.deuda_usd==null){marca(q(`[data-tusd="${R}"]`),d.deuda_total);marca(q(`[data-proxusd="${R}"]`),d.pago_total_mes);}
       else{marca(q(`#sal-tabla input[data-ref="${R}"]`),d.deuda_total);marca(q(`[data-prox="${R}"]`),d.pago_total_mes);marca(q(`[data-tusd="${R}"]`),d.deuda_usd);marca(q(`[data-proxusd="${R}"]`),d.pago_total_usd);}
-      marca(q(`[data-fpago="${R}"]`),d.fecha_pago);}
+      marca(q(`[data-fpago="${R}"]`),diaAntes(d.fecha_pago));}
     else marca(q(`#sal-tabla input[data-ref="${R}"]`),d.saldo_final);
     const fi=document.getElementById('sal-fecha');if(d.fecha){fi.value=d.fecha;fi.classList.add('ia');}
   }
   const resumen=d.tipo==='tarjeta'
-    ?`Tarjeta ${esc(d.banco)}${d.ultimos_digitos?' ****'+esc(d.ultimos_digitos):''}: deuda ${soles(d.deuda_total)}${d.pago_total_mes!=null?', pago del mes '+soles(d.pago_total_mes):''}${d.fecha_pago?' hasta el '+fechaTxt(d.fecha_pago):''}${d.deuda_usd?' · y US$ '+d.deuda_usd+(d.pago_total_usd!=null?' (pago US$ '+d.pago_total_usd+')':''):''}`
+    ?`Tarjeta ${esc(d.banco)}${d.ultimos_digitos?' ****'+esc(d.ultimos_digitos):''}: deuda ${soles(d.deuda_total)}${d.pago_total_mes!=null?', pago del mes '+soles(d.pago_total_mes):''}${d.fecha_pago?' · último día de pago '+fechaTxt(d.fecha_pago)+' (se anota para pagar el '+fechaTxt(diaAntes(d.fecha_pago))+')':''}${d.deuda_usd?' · y US$ '+d.deuda_usd+(d.pago_total_usd!=null?' (pago US$ '+d.pago_total_usd+')':''):''}`
     :`Cuenta ${esc(d.banco)}${d.ultimos_digitos?' ****'+esc(d.ultimos_digitos):''}: saldo ${d.moneda==='USD'?'US$ '+d.saldo_final:soles(d.saldo_final)}`;
+  // Datos extra del estado (alimentan el tablero de Rendimiento)
+  const ex=[];const S=v=>d.moneda==='USD'?'US$ '+Number(v).toLocaleString('es-PE'):soles(v);
+  if(d.saldo_inicial!=null)ex.push('saldo inicial '+S(d.saldo_inicial));
+  if(d.total_abonos!=null)ex.push('entró '+S(d.total_abonos));
+  if(d.total_cargos!=null)ex.push('salió '+S(d.total_cargos));
+  if(d.linea_credito!=null)ex.push('línea '+S(d.linea_credito));
+  if(d.disponible!=null)ex.push('disponible '+S(d.disponible));
+  if(d.pago_minimo!=null)ex.push('pago mínimo '+S(d.pago_minimo));
+  if(d.tea_pct!=null)ex.push('TEA '+d.tea_pct+' %');
+  if(d.intereses!=null)ex.push('<b>intereses '+S(d.intereses)+'</b>');
+  if(d.comisiones!=null)ex.push('<b>comisiones '+S(d.comisiones)+'</b>');
+  const CAT={cobro_venta:'cobros de ventas',transferencia:'transferencias',pago_tarjeta:'pagos de tarjeta',cambio_moneda:'cambio de moneda',comision:'comisiones',interes:'intereses',impuesto:'impuestos',planilla:'planilla',proveedor:'proveedores',servicio:'servicios',retiro_efectivo:'retiros',compra:'compras',otro:'otros'};
+  const cats=Object.entries(r.resumen||{}).sort((a,b)=>b[1]-a[1]).map(([k,v])=>{const [c,t]=k.split(':');return `${CAT[c]||c} ${t==='abono'?'+':'−'}${S(v)}`;});
+  const extra=(ex.length?`<div style="margin-top:4px">${ex.join(' · ')}</div>`:'')+(r.movimientos?`<div style="margin-top:2px;color:var(--muted)">${r.movimientos} movimientos guardados (6 meses, solo tú los ves)${cats.length?': '+cats.join(', '):''}.</div>`:'');
+  if(ref&&r.estado_id&&ref!==r.sugerida)api('/api/gastos/estado-cuenta/'+r.estado_id+'/cuenta','POST',{cuenta_ref:ref}).then(()=>{r.sugerida=ref;}).catch(()=>{});
   out.innerHTML=`<b>Leído:</b> ${resumen}${d.fecha?' al '+fechaTxt(d.fecha):''}. `+
     `Se llena en <select id="sal-ia-cta" onchange="aplicarEstado(this.value)" style="max-width:260px"><option value="">— elige la cuenta —</option>${r.candidatos.map(c=>`<option value="${esc(c.ref)}" ${c.ref===ref?'selected':''}>${esc(c.nombre)}</option>`).join('')}</select>`+
-    (ref?` <span>La <b>fecha del saldo</b> pasó a la del estado de cuenta. Guarda este y luego sube el siguiente.</span>`:' <span style="color:var(--fg-warn)">No supe a qué cuenta corresponde: elígela.</span>');
+    (ref?` <span>La <b>fecha del saldo</b> pasó a la del estado de cuenta. Guarda este y luego sube el siguiente.</span>`:' <span style="color:var(--fg-warn)">No supe a qué cuenta corresponde: elígela.</span>')+extra;
 }
 async function cambiarMoneda(ref,moneda){
   try{await api('/api/gastos/cuentas/moneda','POST',{cuenta_ref:ref,moneda});toast('Moneda guardada');await cargarOpciones();abrirSaldos();cargarCapacidad();}

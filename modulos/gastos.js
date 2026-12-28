@@ -1718,6 +1718,148 @@ En movimientos pon TODAS las líneas del periodo (no los subtotales). categoria:
       ORDER BY deuda DESC LIMIT 150`);
     return rows.map(r => ({ id: r.id, company_id: +r.company_id, fecha: r.fecha, cliente: r.cliente || '—', deuda: r2(r.deuda) }));
   }
+  // ── Desglose de un KPI: por marca, producto o cliente, en un periodo, con el periodo
+  // anterior del mismo largo para comparar. Ventas con IGV; margen = venta − costo del lote
+  // (con IGV); cobrado = parte de la venta ya pagada, repartida en proporción.
+  const NOM_CLIENTE = `COALESCE(NULLIF(TRIM(pa.business_name), ''), NULLIF(TRIM(CONCAT(COALESCE(pa.first_name, ''), ' ', COALESCE(pa.last_name, ''))), ''), 'Sin cliente')`;
+  const DIMS = {
+    marca: { clave: MARCA_P, nombre: `MAX(${MARCA_P})`, stock: true },
+    producto: { clave: 'pv.id', nombre: `MAX(CONCAT(p.name, IF(pv.name IS NOT NULL AND pv.name <> p.name, CONCAT(' · ', pv.name), '')))`, marca: `MAX(${MARCA_P})`, stock: true },
+    cliente: { clave: 'COALESCE(s.customer_id, 0)', nombre: `MAX(${NOM_CLIENTE})` }
+  };
+  async function desglose({ desde, hasta, empresa, dim, marca, cliente }) {
+    const D = DIMS[dim] || DIMS.marca;
+    const dias = Math.round((Date.parse(hasta) - Date.parse(desde)) / 864e5) + 1;
+    const antDesde = new Date(Date.parse(desde) - dias * 864e5).toISOString().slice(0, 10);
+    const finX = new Date(Date.parse(hasta) + 864e5).toISOString().slice(0, 10);
+    const fEmp = (col = 's.company_id') => empresa ? `AND ${col} = ${prodPool.escape(+empresa)}` : '';
+    const fMar = marca ? `AND ${MARCA_P} = ${prodPool.escape(String(marca))}` : '';
+    const fCli = cliente != null && cliente !== '' ? `AND COALESCE(s.customer_id, 0) = ${prodPool.escape(+cliente)}` : '';
+    const EN = `s.created_at >= ${prodPool.escape(desde)}`;
+    const [ventas] = await prodPool.query(`
+      SELECT ${D.clave} AS clave, ${D.nombre} AS nombre${D.marca ? `, ${D.marca} AS marca` : ''},
+        SUM(CASE WHEN ${EN} THEN si.total ELSE 0 END) AS ventas,
+        SUM(CASE WHEN ${EN} THEN 0 ELSE si.total END) AS ventas_ant,
+        SUM(CASE WHEN ${EN} THEN si.quantity ELSE 0 END) AS unidades,
+        SUM(CASE WHEN ${EN} THEN si.quantity * COALESCE(sb.cost_price, 0) ELSE 0 END) AS costo,
+        SUM(CASE WHEN ${EN} AND sb.id IS NULL THEN si.total ELSE 0 END) AS sin_costo,
+        SUM(CASE WHEN ${EN} THEN si.total * LEAST(1, COALESCE(pg.pagado, 0) / NULLIF(s.total, 0)) ELSE 0 END) AS cobrado,
+        COUNT(DISTINCT CASE WHEN ${EN} THEN s.id END) AS num_ventas,
+        COUNT(DISTINCT CASE WHEN ${EN} THEN s.customer_id END) AS clientes
+      FROM sale_items si JOIN sales s ON s.id = si.sale_id
+      JOIN product_variations pv ON pv.id = si.product_variation_id JOIN products p ON p.id = pv.product_id
+      LEFT JOIN stock_batches sb ON sb.id = si.stock_batch_id
+      LEFT JOIN parties pa ON pa.id = s.customer_id
+      LEFT JOIN (SELECT sale_id, SUM(amount) AS pagado FROM sale_payments WHERE voided_at IS NULL GROUP BY sale_id) pg ON pg.sale_id = s.id
+      WHERE s.deleted_at IS NULL AND s.status IN ${VV_SQL} AND s.created_at >= ? AND s.created_at < ? ${fEmp()} ${fMar} ${fCli}
+      GROUP BY clave`, [antDesde, finX]);
+    const m = {};
+    const fila = r => m[r.clave] = m[r.clave] || { clave: r.clave, nombre: r.nombre || '(sin nombre)', marca: r.marca || null, ventas: 0, ventas_ant: 0, unidades: 0, costo: 0, sin_costo: 0, cobrado: 0, num_ventas: 0, clientes: 0, stock: null, stock_und: null, costo90: null, ultima_venta: null };
+    ventas.forEach(r => { const x = fila(r); ['ventas', 'ventas_ant', 'unidades', 'costo', 'sin_costo', 'cobrado', 'num_ventas', 'clientes'].forEach(k => { x[k] = +r[k] || 0; }); });
+    if (D.stock && (cliente == null || cliente === '')) {
+      const [st] = await prodPool.query(`SELECT ${D.clave} AS clave, ${D.nombre} AS nombre${D.marca ? `, ${D.marca} AS marca` : ''},
+          SUM(sb.quantity * sb.cost_price) AS stock, SUM(sb.quantity) AS und
+        FROM stock_batches sb JOIN product_variations pv ON pv.id = sb.product_variation_id JOIN products p ON p.id = pv.product_id
+        WHERE sb.quantity > 0 ${fEmp('sb.company_id')} ${fMar} GROUP BY clave`);
+      st.forEach(r => { const x = fila(r); x.stock = r2(+r.stock); x.stock_und = +r.und; });
+      const [rot] = await prodPool.query(`SELECT ${D.clave} AS clave,
+          SUM(CASE WHEN s.created_at >= DATE_SUB(NOW(), INTERVAL 90 DAY) THEN si.quantity * COALESCE(sb.cost_price, 0) ELSE 0 END) AS costo90,
+          DATE_FORMAT(MAX(s.created_at), '%Y-%m-%d') AS ultima
+        FROM sale_items si JOIN sales s ON s.id = si.sale_id
+        JOIN product_variations pv ON pv.id = si.product_variation_id JOIN products p ON p.id = pv.product_id
+        LEFT JOIN stock_batches sb ON sb.id = si.stock_batch_id
+        WHERE s.deleted_at IS NULL AND s.status IN ${VV_SQL} AND s.created_at >= DATE_SUB(NOW(), INTERVAL 24 MONTH) ${fEmp()} ${fMar}
+        GROUP BY clave`);
+      rot.forEach(r => { if (m[r.clave]) { m[r.clave].costo90 = r2(+r.costo90); m[r.clave].ultima_venta = r.ultima; } });
+    }
+    if (dim === 'cliente') {
+      const [dd] = await prodPool.query(`SELECT COALESCE(s.customer_id, 0) AS clave, SUM(GREATEST(s.total - COALESCE(pg.pagado, 0), 0)) AS deuda,
+          DATE_FORMAT(MAX(s.created_at), '%Y-%m-%d') AS ultima
+        FROM sales s LEFT JOIN (SELECT sale_id, SUM(amount) AS pagado FROM sale_payments WHERE voided_at IS NULL GROUP BY sale_id) pg ON pg.sale_id = s.id
+        WHERE s.deleted_at IS NULL AND s.status IN ${VV_SQL} AND s.created_at >= DATE_SUB(NOW(), INTERVAL 24 MONTH) ${fEmp()} ${fCli}
+        GROUP BY clave`);
+      dd.forEach(r => { if (m[r.clave]) { m[r.clave].deuda = r2(+r.deuda); m[r.clave].ultima_venta = r.ultima; } });
+    }
+    const filas = Object.values(m).map(x => ({ ...x, ventas: r2(x.ventas), ventas_ant: r2(x.ventas_ant), costo: r2(x.costo), cobrado: r2(x.cobrado),
+      margen: r2(x.ventas - x.sin_costo - x.costo) }))
+      .sort((a, b) => b.ventas - a.ventas || (b.stock || 0) - (a.stock || 0)).slice(0, 400);
+    return { desde, hasta, ant_desde: antDesde, dias, dim: DIMS[dim] ? dim : 'marca', filas };
+  }
+
+  // ── Consultor: IA de texto (Gemini primero, Claude si falla) y su historial ──
+  async function consultarIA(prompt) {
+    const errores = [], gk = process.env.GEMINI_API_KEY, ak = process.env.ANTHROPIC_API_KEY;
+    const limpiar = t => JSON.parse(String(t).replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, ''));
+    if (gk) try {
+      const g = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${process.env.CONSULTOR_GEMINI_MODEL || process.env.GASTOS_GEMINI_MODEL || 'gemini-3.6-flash'}:generateContent?key=${encodeURIComponent(gk)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3, response_mime_type: 'application/json' } }) });
+      const j = await g.json();
+      if (!g.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + g.status);
+      return { datos: limpiar((((j.candidates || [])[0] || {}).content || {}).parts?.map(p => p.text || '').join('') || ''), ia: 'gemini' };
+    } catch (e) { errores.push('Gemini: ' + e.message); }
+    if (ak) try {
+      const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': ak, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify({ model: process.env.CONSULTOR_CLAUDE_MODEL || process.env.GASTOS_CLAUDE_MODEL || 'claude-sonnet-5-5', max_tokens: 8000,
+          messages: [{ role: 'user', content: prompt + '\nResponde solo con el JSON.' }] }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
+      return { datos: limpiar((j.content || []).filter(c => c.type === 'text').map(c => c.text).join('')), ia: 'claude' };
+    } catch (e) { errores.push('Claude: ' + e.message); }
+    if (!gk && !ak) throw Object.assign(new Error('Falta GEMINI_API_KEY o ANTHROPIC_API_KEY en el servidor (Railway → Variables)'), { status: 500 });
+    throw Object.assign(new Error('El consultor no respondió. ' + errores.join(' · ')), { status: 502 });
+  }
+  async function tablaConsultor() {
+    await portalPool.query(`CREATE TABLE IF NOT EXISTS gas_consultor (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      creado_por VARCHAR(60) NOT NULL DEFAULT '', ia VARCHAR(10) NOT NULL DEFAULT '', pregunta VARCHAR(500) NOT NULL DEFAULT '', resultado MEDIUMTEXT NOT NULL)`);
+  }
+  async function guardarConsulta(c) {
+    await tablaConsultor();
+    const [r] = await portalPool.query(`INSERT INTO gas_consultor (creado_por, ia, pregunta, resultado) VALUES (?, ?, ?, ?)`,
+      [String(c.creado_por || '').slice(0, 60), c.ia, String(c.pregunta || '').slice(0, 500), JSON.stringify(c.resultado)]);
+    await portalPool.query(`DELETE FROM gas_consultor WHERE id <= ?`, [r.insertId - 30]);
+    return r.insertId;
+  }
+  async function consultas(id) {
+    await tablaConsultor();
+    const [rows] = await portalPool.query(`SELECT id, DATE_FORMAT(creado_en, '%Y-%m-%d %H:%i') AS fecha, creado_por, ia, pregunta${id ? ', resultado' : ''}
+      FROM gas_consultor ${id ? 'WHERE id = ?' : ''} ORDER BY id DESC LIMIT 30`, id ? [+id] : []);
+    return rows.map(r => r.resultado ? { ...r, resultado: JSON.parse(r.resultado) } : r);
+  }
+  // Lo que el consultor mira además del tablero: productos estancados (para liquidar),
+  // productos que se agotan, clientes que dejaron de comprar y ventas por cobrar viejas
+  async function contextoConsultor() {
+    const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
+    const hace = d => new Date(Date.parse(hoy) - d * 864e5).toISOString().slice(0, 10);
+    const [marcas3, marcas12, prods] = await Promise.all([
+      desglose({ desde: hace(90), hasta: hoy, dim: 'marca' }), desglose({ desde: hace(365), hasta: hoy, dim: 'marca' }),
+      desglose({ desde: hace(90), hasta: hoy, dim: 'producto' })]);
+    const pct = (a, b) => b > 0 ? Math.round(a / b * 1000) / 10 : null;
+    const dCob = x => x.costo90 > 0 && x.stock ? Math.round(x.stock / (x.costo90 / 90)) : null;
+    const m12 = Object.fromEntries(marcas12.filas.map(x => [x.clave, x]));
+    const marcas = marcas3.filas.filter(x => x.ventas > 0 || x.stock > 0).slice(0, 45).map(x => ({ marca: x.nombre,
+      ventas_90d: x.ventas, ventas_90d_anteriores: x.ventas_ant, margen_pct: pct(x.margen, x.ventas - x.sin_costo), cobrado_pct: pct(x.cobrado, x.ventas),
+      unidades_90d: x.unidades, stock_costo: x.stock, dias_de_stock: dCob(x), ventas_12m: (m12[x.clave] || {}).ventas || 0, ultima_venta: x.ultima_venta }));
+    const estancados = prods.filas.filter(x => x.stock > 0 && (!x.ultima_venta || x.ultima_venta < hace(120)))
+      .sort((a, b) => b.stock - a.stock).slice(0, 30).map(x => ({ producto: x.nombre, marca: x.marca, stock_costo: x.stock, unidades: x.stock_und, ultima_venta: x.ultima_venta || 'nunca (24 meses)' }));
+    const lentos = prods.filas.filter(x => x.stock > 0 && x.costo90 > 0 && dCob(x) > 240)
+      .sort((a, b) => b.stock - a.stock).slice(0, 20).map(x => ({ producto: x.nombre, marca: x.marca, stock_costo: x.stock, dias_de_stock: dCob(x) }));
+    const agotandose = prods.filas.filter(x => x.costo90 > 0 && (x.stock || 0) / (x.costo90 / 90) < 20)
+      .sort((a, b) => b.costo90 - a.costo90).slice(0, 20).map(x => ({ producto: x.nombre, marca: x.marca, vendido_90d_costo: x.costo90, stock_costo: x.stock || 0, dias_de_stock: dCob(x) || 0, margen_pct: pct(x.margen, x.ventas - x.sin_costo) }));
+    const [cli] = await prodPool.query(`SELECT COALESCE(s.customer_id, 0) AS id, MAX(${NOM_CLIENTE}) AS cliente,
+        SUM(CASE WHEN s.created_at >= ? THEN s.total ELSE 0 END) AS ult90, SUM(CASE WHEN s.created_at < ? THEN s.total ELSE 0 END) AS antes,
+        COUNT(DISTINCT CASE WHEN s.created_at < ? THEN s.id END) AS compras_antes, DATE_FORMAT(MAX(s.created_at), '%Y-%m-%d') AS ultima
+      FROM sales s LEFT JOIN parties pa ON pa.id = s.customer_id
+      WHERE s.deleted_at IS NULL AND s.status IN ${VV_SQL} AND s.created_at >= ? AND s.customer_id IS NOT NULL GROUP BY id`, [hace(90), hace(90), hace(90), hace(455)]);
+    const perdidos = cli.filter(c => +c.ult90 === 0 && +c.compras_antes >= 2).sort((a, b) => b.antes - a.antes).slice(0, 20)
+      .map(c => ({ cliente: c.cliente, compro_antes: r2(+c.antes), compras: +c.compras_antes, ultima_compra: c.ultima }));
+    const top = cli.filter(c => +c.ult90 > 0).sort((a, b) => b.ult90 - a.ult90).slice(0, 15).map(c => ({ cliente: c.cliente, compro_90d: r2(+c.ult90), compro_antes_12m: r2(+c.antes) }));
+    const cobrar = (await porCobrarLista()).slice(0, 25).map(v => ({ cliente: v.cliente, fecha: v.fecha, debe: v.deuda, empresa: v.company_id }));
+    return { marcas_90_dias: marcas, productos_estancados: estancados, productos_lentos: lentos, productos_que_se_agotan: agotandose,
+      clientes_que_dejaron_de_comprar: perdidos, mejores_clientes_90d: top, ventas_por_cobrar: cobrar };
+  }
+
   // Ajustes del tablero (portal)
   const CFG_TABLERO = { dias_inventario: 90, utilidad_min_pct: 10, promo_max_pct: 5, crecimiento_meta_pct: 10,
     renta_tasa_pct: 10, renta_anual_ultima: null, meta_1: null, meta_2: null, deuda_max_x_utilidad: 1, cuota_max_pct: 35 };
@@ -1745,6 +1887,11 @@ En movimientos pon TODAS las líneas del periodo (no los subtotales). categoria:
   gastosMensuales.inventarioMarcas = inventarioMarcas;
   gastosMensuales.porCobrarLista = porCobrarLista;
   gastosMensuales.resumenBancos = resumenBancos;
+  gastosMensuales.desglose = desglose;
+  gastosMensuales.consultarIA = consultarIA;
+  gastosMensuales.contextoConsultor = contextoConsultor;
+  gastosMensuales.guardarConsulta = guardarConsulta;
+  gastosMensuales.consultas = consultas;
   gastosMensuales.leerCfgTablero = leerCfgTablero;
   gastosMensuales.guardarCfgTablero = guardarCfgTablero;
   return { prepararTablas, gastosMensuales, _test: { resumir, filtros } };

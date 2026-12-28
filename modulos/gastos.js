@@ -169,6 +169,9 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
           creado_por VARCHAR(60) NOT NULL DEFAULT '',
           creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )`);
+      // auto = 1: se cobra solo (débito automático, suscripción): el pago se registra solo
+      try { await portalPool.query(`ALTER TABLE gas_fijos ADD COLUMN auto TINYINT(1) NOT NULL DEFAULT 0`); }
+      catch (e) { if (e.code !== 'ER_DUP_FIELDNAME') throw e; }
       // Tarjetas de crédito = cuentas propias tipo 'tarjeta' con límite, corte y pago
       for (const col of ['limite DECIMAL(12,2) NULL', 'corte_dia TINYINT UNSIGNED NULL', 'pago_meses TINYINT UNSIGNED NULL']) {
         try { await portalPool.query(`ALTER TABLE gas_cuentas ADD COLUMN ${col}`); }
@@ -741,29 +744,51 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
     });
     return { tarjetas, tRefs, deudaTarjeta, cargos };
   }
-  // ── Tipo de cambio del día: BCRP (venta interbancaria, serie PD04640PD), guardado en
-  // gas_tc. Si el BCRP no responde: el último guardado; si no hay, el último usado en un gasto.
-  let _tc = null, _tcAt = 0;
+  // ── Tipo de cambio del día, guardado en gas_tc. Fuentes, en orden:
+  //   1) BCRP (venta interbancaria, serie PD04640PD)  2) SUNAT (apis.net.pe)
+  //   3) open.er-api.com (mercado). Si ninguna responde: el último guardado y, si no
+  //   hay, el último usado en un gasto. Un fallo se recuerda 1 hora para no hacer
+  //   esperar cada carga de la página.
+  let _tc = null, _tcAt = 0, _tcErr = [];
+  const FUENTES_TC = [
+    { nombre: 'BCRP', leer: async hoy => {
+      const ini = new Date(Date.parse(hoy + 'T00:00:00Z') - 15 * 864e5).toISOString().slice(0, 10);
+      const r = await fetch(`https://estadisticas.bcrp.gob.pe/estadisticas/series/api/PD04640PD/json/${ini}/${hoy}`,
+        { signal: AbortSignal.timeout(6000), headers: { 'User-Agent': 'Mozilla/5.0 (portal Kuranko)', Accept: 'application/json' } });
+      const j = JSON.parse((await r.text()).replace(/^\uFEFF/, ''));
+      const v = (j.periods || []).map(p => parseFloat((p.values || [])[0])).filter(x => isFinite(x));
+      return v.length ? v[v.length - 1] : null; } },
+    { nombre: 'SUNAT', leer: async () => {
+      const r = await fetch('https://api.apis.net.pe/v1/tipo-cambio-sunat', { signal: AbortSignal.timeout(6000), headers: { Accept: 'application/json' } });
+      const j = await r.json(); return parseFloat(j.venta); } },
+    { nombre: 'mercado', leer: async () => {
+      const r = await fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(6000) });
+      const j = await r.json(); return j && j.rates ? parseFloat(j.rates.PEN) : null; } }
+  ];
   async function tipoCambio() {
-    if (_tc && Date.now() - _tcAt < 6 * 3600e3 && _tc.fecha === hoyLima()) return _tc;
-    await prepararTablas();
     const hoy = hoyLima();
+    if (_tc && (_tc.fecha === hoy || Date.now() - _tcAt < 3600e3)) return _tc;
+    await prepararTablas();
     const [[g]] = await portalPool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, valor, fuente FROM gas_tc ORDER BY fecha DESC LIMIT 1`);
     if (g && g.fecha === hoy) { _tc = { valor: +g.valor, fecha: g.fecha, fuente: g.fuente }; _tcAt = Date.now(); return _tc; }
-    try {
-      const ini = new Date(Date.parse(hoy + 'T00:00:00Z') - 15 * 864e5).toISOString().slice(0, 10);
-      const r = await fetch(`https://estadisticas.bcrp.gob.pe/estadisticas/series/api/PD04640PD/json/${ini}/${hoy}`, { signal: AbortSignal.timeout(8000) });
-      const j = await r.json();
-      const vals = (j.periods || []).map(p => parseFloat((p.values || [])[0])).filter(v => isFinite(v) && v > 2 && v < 10);
-      if (vals.length) {
-        const v = vals[vals.length - 1];
-        await portalPool.query(`INSERT INTO gas_tc (fecha, valor, fuente) VALUES (?, ?, 'BCRP') ON DUPLICATE KEY UPDATE valor = VALUES(valor), fuente = VALUES(fuente)`, [hoy, v]);
-        _tc = { valor: v, fecha: hoy, fuente: 'BCRP' }; _tcAt = Date.now(); return _tc;
-      }
-    } catch (e) { /* sin conexión al BCRP: se usa el último conocido */ }
-    if (g) { _tc = { valor: +g.valor, fecha: g.fecha, fuente: g.fuente + ' (último disponible)' }; _tcAt = Date.now(); return _tc; }
-    const [[x]] = await portalPool.query(`SELECT tipo_cambio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha FROM gas_gastos WHERE borrado_en IS NULL AND moneda = 'USD' AND tipo_cambio > 0 ORDER BY fecha DESC, id DESC LIMIT 1`);
-    _tc = x ? { valor: +x.tipo_cambio, fecha: x.fecha, fuente: 'último gasto en dólares' } : null; _tcAt = Date.now();
+    _tcErr = [];
+    for (const f of FUENTES_TC) {
+      try {
+        const v = await f.leer(hoy);
+        if (isFinite(v) && v > 2 && v < 10) {
+          await portalPool.query(`INSERT INTO gas_tc (fecha, valor, fuente) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor), fuente = VALUES(fuente)`, [hoy, v, f.nombre]);
+          _tc = { valor: +v.toFixed(4), fecha: hoy, fuente: f.nombre }; _tcAt = Date.now(); return _tc;
+        }
+        _tcErr.push(f.nombre + ': respuesta sin valor');
+      } catch (e) { _tcErr.push(f.nombre + ': ' + (e.name === 'TimeoutError' ? 'no respondió' : e.message + (e.cause ? ' (' + (e.cause.code || e.cause.message) + ')' : ''))); }
+    }
+    if (g) _tc = { valor: +g.valor, fecha: g.fecha, fuente: g.fuente + ' (último disponible)' };
+    else {
+      const [[x]] = await portalPool.query(`SELECT tipo_cambio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha FROM gas_gastos WHERE borrado_en IS NULL AND moneda = 'USD' AND tipo_cambio > 0 ORDER BY fecha DESC, id DESC LIMIT 1`);
+      _tc = x ? { valor: +x.tipo_cambio, fecha: x.fecha, fuente: 'último gasto en dólares' } : null;
+    }
+    if (_tc) _tc.errores = _tcErr;
+    _tcAt = Date.now();
     return _tc;
   }
   const tcNumero = async () => { const t = await tipoCambio().catch(() => null); return t ? t.valor : null; };
@@ -908,11 +933,13 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
   //   Escenario "si cobras lo pendiente" = + ventas por cobrar (últimos 120 días)
   //   Tarjeta: línea disponible, pagos próximos y cuánto podrías cargar hoy para
   //   poder pagarlo en su fecha (saldo proyectado a esa fecha).
-  app.get('/api/gastos/capacidad', authAdmin, mGas, async (req, res) => {
-    try {
+  // "¿Cuánto puedo comprar hoy?" por empresa. Función aparte para que Rendimiento
+  // (tablero de KPIs) use los mismos números (gastosMensuales.capacidad).
+  async function capacidadDatos(empresaQ) {
       await prepararTablas();
+      await registrarAutomaticos().catch(() => {});
       const hoy = hoyLima(), mes = hoy.slice(0, 7), fin = finDeMes(mes);
-      const emps = empresaValida(req.query.empresa) ? [empresaValida(req.query.empresa)] : Object.keys(EMPRESAS_BI).map(Number);
+      const emps = empresaValida(empresaQ) ? [empresaValida(empresaQ)] : Object.keys(EMPRESAS_BI).map(Number);
       const cuentas = await listarCuentas(true);
       const ult = await ultimosSaldos(hoy);
       // Ventana amplia para cargos de tarjeta todavía no pagados (hasta 3 meses atrás)
@@ -1037,8 +1064,11 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
         });
         out.push(r);
       }
-      res.json({ hoy, empresas: out, tipo_cambio: tcInfo });
-    } catch (e) { res.status(500).json({ error: e.message }); }
+      return { hoy, empresas: out, tipo_cambio: tcInfo };
+  }
+  app.get('/api/gastos/capacidad', authAdmin, mGas, async (req, res) => {
+    try { res.json(await capacidadDatos(req.query.empresa)); }
+    catch (e) { res.status(500).json({ error: e.message }); }
   });
 
   app.get('/api/gastos/mensual', authAdmin, mGas, async (req, res) => {
@@ -1127,7 +1157,7 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
         return { id: f.id, nombre: f.nombre, company_id: f.company_id, categoria_id: f.categoria_id, categoria: f.categoria,
           proveedor: f.proveedor, ruc: f.ruc, moneda: f.moneda, monto: +f.monto, dia: f.dia, frecuencia: frec, cuenta_ref: f.cuenta_ref,
           proximo: todos ? (() => { let m = f.desde_mes; while (difMeses(m, mes) > 0) m = sumarMeses(m, frec); return m; })() : mes,
-          desde_mes: f.desde_mes, activo: +f.activo,
+          desde_mes: f.desde_mes, activo: +f.activo, auto: +f.auto || 0,
           vence: `${mes}-${String(Math.min(f.dia, dmax)).padStart(2, '0')}`,
           pagos: ps, pagado: ps.length > 0, pagado_monto: r2(ps.reduce((a, p) => a + p.monto_pen, 0)) };
       });
@@ -1140,8 +1170,52 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
         pendiente_usd: r2(activos.filter(f => !f.pagado && f.moneda === 'USD').reduce((a, f) => a + f.monto, 0))
       } };
   }
+  // ── Registrar pagos de gastos fijos sin tener que acordarse ──
+  // Crea el gasto con el monto estimado, la cuenta habitual y la fecha de vencimiento
+  // (descripción "registrado automáticamente"). Se puede editar o borrar como cualquier gasto.
+  async function pagarFijoAuto(f, mes, usuario, cuentas, tc) {
+    const c = cuentas.find(x => x.ref === f.cuenta_ref); if (!c) return false;
+    const [[ya]] = await portalPool.query(`SELECT id FROM gas_gastos WHERE borrado_en IS NULL AND fijo_id = ? AND (fijo_mes = ? OR (fijo_mes IS NULL AND DATE_FORMAT(fecha, '%Y-%m') = ?)) LIMIT 1`, [f.id, mes, mes]);
+    if (ya) return false;
+    const usd = f.moneda === 'USD'; if (usd && !tc) return false;
+    await portalPool.query(`INSERT INTO gas_gastos SET ?`, [{ fecha: f.vence, company_id: f.company_id, cuenta_ref: c.ref, cuenta_nombre: c.nombre,
+      cuenta_company_id: c.company_id, categoria_id: f.categoria_id, proveedor: recortar(f.proveedor, 120), ruc: f.ruc || '',
+      descripcion: recortar(f.nombre + ' · registrado automáticamente', 255), moneda: f.moneda, monto: f.monto,
+      tipo_cambio: usd ? tc : null, monto_pen: usd ? r2(f.monto * tc) : f.monto, comp_tipo: 'ninguno', comp_numero: '',
+      fijo: 1, fijo_id: f.id, fijo_mes: mes, creado_por: usuario }]);
+    return true;
+  }
+  // Los de débito automático (auto = 1) se registran solos al llegar su fecha (este mes y el anterior)
+  let _autoAt = 0;
+  async function registrarAutomaticos() {
+    if (Date.now() - _autoAt < 30 * 60e3) return; _autoAt = Date.now();
+    const hoy = hoyLima(), cuentas = await listarCuentas(true), tc = await tcNumero();
+    for (const mes of [sumarMeses(hoy.slice(0, 7), -1), hoy.slice(0, 7)]) {
+      const { fijos } = await fijosDelMes({ mes, emp: null });
+      for (const f of fijos.filter(f => f.activo && f.auto && !f.pagado && f.cuenta_ref && f.vence <= hoy && mes >= f.desde_mes))
+        await pagarFijoAuto(f, mes, 'automático', cuentas, tc).catch(() => {});
+    }
+  }
+  // Botón "Marcar vencidos como pagados": todos los vencidos del mes con su monto estimado
+  app.post('/api/gastos/fijos/pagar-vencidos', authAdmin, mGas, async (req, res) => {
+    try {
+      const mes = esMes((req.body || {}).mes) ? req.body.mes : hoyLima().slice(0, 7), hoy = hoyLima();
+      const emp = empresaValida((req.body || {}).empresa);
+      const { fijos } = await fijosDelMes({ mes, emp });
+      const venc = fijos.filter(f => f.activo && !f.pagado && f.vence <= hoy);
+      const cuentas = await listarCuentas(true), tc = await tcNumero();
+      const pagados = [], sin_cuenta = [];
+      for (const f of venc) {
+        if (!f.cuenta_ref) { sin_cuenta.push(f.nombre); continue; }
+        if (await pagarFijoAuto(f, mes, usuarioDe(req), cuentas, tc)) pagados.push(f.nombre); else sin_cuenta.push(f.nombre);
+      }
+      res.json({ ok: true, pagados, sin_cuenta });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   app.get('/api/gastos/fijos', authAdmin, mGas, async (req, res) => {
     try {
+      await registrarAutomaticos().catch(() => {});
       const mes = esMes(req.query.mes) ? req.query.mes : hoyLima().slice(0, 7);
       res.json(await fijosDelMes({ mes, emp: empresaValida(req.query.empresa), todos: req.query.todos === '1' }));
     } catch (e) { res.status(500).json({ error: e.message }); }
@@ -1168,7 +1242,8 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
       const vals = { nombre, company_id, categoria_id: cat.id, proveedor: recortar(b.proveedor, 120),
         ruc: recortar(b.ruc, 11).replace(/\D/g, ''), moneda: b.moneda === 'USD' ? 'USD' : 'PEN', monto, dia, frecuencia, cuenta_ref,
         desde_mes: esMes(b.desde_mes) ? b.desde_mes : new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 7),
-        activo: b.activo === 0 || b.activo === false ? 0 : 1 };
+        activo: b.activo === 0 || b.activo === false ? 0 : 1, auto: b.auto ? 1 : 0 };
+      if (vals.auto && !cuenta_ref) return res.status(400).json({ error: 'Para que se registre solo, elige la cuenta o tarjeta de la que se cobra' });
       if (b.id) {
         const [r] = await portalPool.query(`UPDATE gas_fijos SET ? WHERE id = ?`, [vals, parseInt(b.id, 10) || 0]);
         if (!r.affectedRows) return res.status(404).json({ error: 'El gasto fijo no existe' });
@@ -1491,6 +1566,67 @@ Si la tarjeta tiene deuda en soles y en dólares, usa la de soles en deuda_total
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
 
+  // ── Para el tablero de KPIs (Rendimiento) ────────────────────────────────
+  // Inventario al costo del lote (con impuestos), por empresa dueña del lote
+  async function inventarioValor() {
+    const [rows] = await prodPool.query(`SELECT company_id, COALESCE(SUM(quantity * cost_price), 0) AS costo, COALESCE(SUM(quantity), 0) AS unidades
+      FROM stock_batches WHERE quantity > 0 GROUP BY company_id`);
+    return Object.fromEntries(rows.map(r => [+r.company_id || 0, { costo: r2(r.costo), unidades: +r.unidades }]));
+  }
+  // Mercadería en camino: importaciones tipo Compra de los últimos 6 meses que aún no
+  // tienen entrada de stock (stock_entries.importacion_ref = código). Valor APROXIMADO:
+  // cantidad × precio de la factura (US$) × tipo de cambio, sin flete ni impuestos.
+  async function mercaderiaEnCamino() {
+    const out = { 1: 0, 2: 0, items: [] };
+    try {
+      const [imps] = await portalPool.query(`SELECT codigo, rec FROM imp_importaciones WHERE created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)`);
+      const cols = await colsEntradas();
+      let ingresadas = new Set();
+      if (cols.has('importacion_ref')) {
+        const [r] = await prodPool.query(`SELECT DISTINCT importacion_ref AS c FROM stock_entries WHERE importacion_ref IS NOT NULL AND importacion_ref <> ''`);
+        ingresadas = new Set(r.map(x => String(x.c).trim().toUpperCase()));
+      }
+      const tc = await tcNumero() || 0;
+      imps.forEach(row => {
+        let rec = row.rec; if (typeof rec === 'string') { try { rec = JSON.parse(rec); } catch (e) { return; } }
+        if (!rec || !/compra/i.test(rec.tipo || '')) return;
+        const cod = String(row.codigo || (rec.meta || {}).codigo || '').trim().toUpperCase();
+        if (!cod || ingresadas.has(cod)) return;
+        const usd = (rec.fac || []).reduce((a, l) => a + (+l.qty || 0) * (+l.exw || 0), 0);
+        if (!(usd > 0)) return;
+        const cid = String((rec.meta || {}).empresa || '') === '20514359661' ? 1 : 2;
+        out[cid] += usd * tc;
+        out.items.push({ codigo: cod, factura: (rec.meta || {}).invoice || '', company_id: cid, usd: r2(usd), soles: r2(usd * tc) });
+      });
+      out[1] = r2(out[1]); out[2] = r2(out[2]);
+    } catch (e) { out.error = e.message; }
+    return out;
+  }
+  // Ajustes del tablero (portal)
+  const CFG_TABLERO = { dias_inventario: 90, utilidad_min_pct: 10, promo_max_pct: 5, crecimiento_meta_pct: 10,
+    renta_tasa_pct: 10, renta_anual_ultima: null, meta_1: null, meta_2: null, deuda_max_x_utilidad: 1, cuota_max_pct: 35 };
+  async function leerCfgTablero() {
+    await portalPool.query(`CREATE TABLE IF NOT EXISTS gas_config (clave VARCHAR(40) PRIMARY KEY, valor VARCHAR(255) NOT NULL)`);
+    const [rows] = await portalPool.query(`SELECT clave, valor FROM gas_config`);
+    const c = { ...CFG_TABLERO };
+    rows.forEach(r => { if (r.clave in c) c[r.clave] = r.valor === '' ? null : +r.valor; });
+    return c;
+  }
+  async function guardarCfgTablero(b) {
+    for (const k of Object.keys(CFG_TABLERO)) {
+      if (!(k in (b || {}))) continue;
+      const v = b[k] === '' || b[k] == null ? '' : +b[k];
+      if (v !== '' && !(isFinite(v) && v >= 0 && v < 1e9)) throw Object.assign(new Error('Valor inválido en ' + k), { status: 400 });
+      await portalPool.query(`INSERT INTO gas_config (clave, valor) VALUES (?, ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor)`, [k, String(v)]);
+    }
+    return leerCfgTablero();
+  }
+
   gastosMensuales.mesEnCurso = mesEnCurso;
+  gastosMensuales.capacidad = capacidadDatos;
+  gastosMensuales.inventario = inventarioValor;
+  gastosMensuales.enCamino = mercaderiaEnCamino;
+  gastosMensuales.leerCfgTablero = leerCfgTablero;
+  gastosMensuales.guardarCfgTablero = guardarCfgTablero;
   return { prepararTablas, gastosMensuales, _test: { resumir, filtros } };
 };

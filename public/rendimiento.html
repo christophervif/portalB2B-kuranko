@@ -1,561 +1,283 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-<link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="icon" href="/icono-192.png" sizes="192x192" type="image/png"><link rel="apple-touch-icon" href="/icono-180.png">
-<script src="/tema.js"></script>
-<meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>Rendimiento — Kuranko</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-<style>
-:root{
-  --bg:#0a1030;--surface:#111a44;--surface2:#0e1640;--surface3:#18224e;
-  --border:#212b54;--text:#eef1f8;--text2:#c6cee2;--muted:#8a93b4;--muted2:#a2abca;
-  --accent:#FFB30D;--accent-text:#000726;--accent-h:#e6a00c;--hover:#1a2450;--white:#ffffff;
-  --bg-ok:#163a29;--fg-ok:#6ee59a;--bg-warn:#3d3315;--fg-warn:#ffcb52;--bg-r:#3f1c20;--fg-r:#f79a9a;
-  --e1:#7C74E8;--e2:#1FB58C;
-  /* Series del gráfico (validadas: CVD y contraste en ambos temas) */
-  --s-margen:#3987e5;--s-gastos:#d95926;--s-utilidad:#eef1f8;--grid:rgba(148,163,184,.12);
-  --radius:18px;--radius-sm:12px;--shadow-sm:0 2px 8px rgba(0,0,0,.10);
-}
-[data-theme="light"]{
-  --bg:#f6f8fd;--surface:#ffffff;--surface2:#fbfcff;--surface3:#f2f5fb;
-  --border:#e3e9f5;--text:#1a2140;--text2:#4a5680;--muted:#9aa3c0;--muted2:#727e9f;
-  --hover:#f2f5fb;--white:#1a2140;
-  --bg-ok:#e8f8ef;--fg-ok:#1f9c56;--bg-warn:#fdf5db;--fg-warn:#9a6b00;--bg-r:#fdeded;--fg-r:#dc4b4b;
-  --e1:#5B52C9;--e2:#0E8A68;
-  --s-margen:#2a78d6;--s-gastos:#eb6834;--s-utilidad:#1a2140;--grid:rgba(26,33,64,.08);
-  --shadow-sm:0 2px 10px rgba(30,45,90,.04);
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html,body{overflow-x:hidden}
-body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);min-height:100vh;font-size:14px}
-.wrap{max-width:1240px;margin:0 auto;padding:1.25rem}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:1.1rem;box-shadow:var(--shadow-sm);margin-bottom:16px;min-width:0}
-.card h3{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px}
-.titulo{margin-bottom:14px}
-.titulo h2{font-size:18px;color:var(--white)}
-.desc{font-size:12px;color:var(--muted);line-height:1.5;max-width:800px;margin-top:4px}
-.btn{background:var(--accent);border:none;color:var(--accent-text);border-radius:var(--radius-sm);padding:9px 15px;font-size:13px;cursor:pointer;font-weight:600}
-.btn-sec{background:var(--surface3);border:1px solid var(--border);color:var(--text2)}
-.btn-sm{padding:6px 11px;font-size:12px;border-radius:9px}
-input{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:7px 10px;font-size:13px;font-family:inherit}
-.fila{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.lbl{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
-.seg{display:inline-flex;background:var(--surface3);border:1px solid var(--border);border-radius:10px;padding:3px;gap:2px;flex-wrap:wrap}
-.seg button{background:none;border:none;color:var(--muted2);font-size:12.5px;font-weight:600;padding:6px 11px;border-radius:7px;cursor:pointer;white-space:nowrap}
-.seg button:hover{color:var(--text)}
-.seg button.on{background:var(--accent);color:var(--accent-text)}
-.dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px;vertical-align:middle}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}
-.kpi{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:14px}
-.kpi .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px}
-.kpi .v{font-size:1.3rem;font-weight:700;color:var(--white);font-variant-numeric:tabular-nums}
-.kpi .s{font-size:11px;color:var(--muted2);margin-top:3px}
-.kpi.acc{border-color:var(--accent)}
-.pos{color:var(--fg-ok)}.neg{color:var(--fg-r)}
-.aviso{border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.5;margin-bottom:12px;background:var(--bg-warn);color:var(--fg-warn)}
-.aviso.info{background:var(--surface3);color:var(--text2);border:1px solid var(--border)}
-.tabla-wrap{overflow-x:auto}
-table{border-collapse:collapse;font-size:12.5px;width:100%}
-th,td{padding:7px 10px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-th{font-size:11px;color:var(--muted);font-weight:600}
-th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:var(--surface);z-index:1}
-tr.grupo td{background:var(--surface3);font-weight:700;color:var(--text);text-align:left}
-tr.grupo td:first-child{background:var(--surface3)}
-tr.res td{font-weight:700;color:var(--white)}
-tr.pct td{color:var(--muted2);font-size:11.5px}
-td.cero,td .sin{color:var(--muted)}
-th.sin-g{color:var(--muted)}
-.sub{font-size:11px;color:var(--muted)}
-.vacio{color:var(--muted);text-align:center;padding:1.6rem;font-size:13px}
-.eq-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
-.eq{border:1px solid var(--border);border-radius:14px;padding:14px;background:var(--surface2)}
-.eq .nom{font-weight:700;color:var(--white);margin-bottom:8px}
-.eq p{font-size:12.5px;color:var(--text2);line-height:1.55}
-.meter{height:10px;border-radius:6px;background:var(--surface3);position:relative;margin:12px 0 4px;overflow:visible}
-.meter .fill{height:100%;border-radius:6px;background:var(--s-margen)}
-.meter .marca{position:absolute;top:-4px;width:2px;height:18px;background:var(--white)}
-.meter-lbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}
-.dos{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-@media(max-width:860px){.dos{grid-template-columns:1fr}}
-.dos>*{min-width:0}
-#entre td{white-space:normal}
-#entre td:first-child{position:static}
-.toast{position:fixed;bottom:20px;right:20px;background:var(--bg-r);color:var(--fg-r);padding:12px 18px;border-radius:12px;font-size:13px;display:none;z-index:100;max-width:340px}
-.toast.ok{background:var(--bg-ok);color:var(--fg-ok)}
-details.card>summary{list-style-position:inside}
+// ═══════════════════════════════════════════════════════════════════════════
+//  MÓDULO: Rendimiento (cruce de Ventas e ingresos con Compras y gastos)
+//
+//  No guarda datos propios. Pide los números a los otros dos módulos para que
+//  las tres pestañas muestren siempre lo mismo:
+//    · ventas-bi.serieAgrupada → ventas, ingresos, n° ventas, margen FIFO y
+//      compras de mercadería por mes y empresa (incluye el histórico del Excel)
+//    · gastos.gastosMensuales  → gastos por mes, empresa y categoría
+//
+//  Cálculos por mes y empresa (estado de resultados SIN IGV; flujo de caja con IGV,
+//  porque es el dinero que entra y sale):
+//    Ventas netas = ventas sin IGV (÷ 1.18 en las empresas que cobran IGV)
+//    Margen bruto = ventas netas × margen % (el margen % sale de las líneas con costo
+//                   conocido, con venta y costo sin impuesto, y se aplica a toda la
+//                   venta; la "cobertura" dice qué parte de lo vendido tiene costo)
+//    Costo de lo vendido = ventas netas − margen bruto
+//    Gastos       = gastos de categorías que cuentan en el resultado; en las facturas
+//                   de empresas con IGV se descuenta el IGV (crédito fiscal)
+//    Utilidad operativa = margen bruto − gastos (antes de impuesto a la renta). Solo
+//                   desde el primer mes con gastos anotados DE ESA EMPRESA (el total,
+//                   desde que todas anotan); antes no se puede saber y es null.
+//    Flujo de caja = cobros − gastos y retiros pagados (por la empresa dueña de la
+//                   cuenta que pagó) − mercadería pagada
+//    Punto de equilibrio = gastos fijos (costo mensual de los gastos fijos
+//                   definidos; un anual cuenta 1/12 por mes) ÷ margen bruto %
+//
+//  Permiso: módulo 'rendimiento'.
+// ═══════════════════════════════════════════════════════════════════════════
 
-/* ── Tablero de KPIs (una hoja, imprimible) ── */
-#tablero .tb-cab{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:10px;margin-bottom:12px}
-#tablero .tb-cab h3{margin:0;font-size:15px;color:var(--white);text-transform:none;letter-spacing:0}
-.tb-dec{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
-.tb-d{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--surface2)}
-.tb-d .t{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.tb-d .v{font-size:1.5rem;font-weight:800;color:var(--white);font-variant-numeric:tabular-nums;line-height:1.15;margin:2px 0}
-.tb-d .s{font-size:12px;color:var(--text2);line-height:1.45}
-.tb-tabla{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
-.tb-tabla th{font-size:11px;color:var(--muted);text-align:left;font-weight:600;padding:5px 8px;border-bottom:2px solid var(--border)}
-.tb-tabla td{padding:5px 8px;border-bottom:1px solid var(--border);vertical-align:top}
-.tb-tabla td.k b{color:var(--white);font-size:12.5px}
-.tb-tabla td.k .sub,.tb-tabla td.m{font-size:11px;color:var(--muted);line-height:1.35}
-.tb-tabla td.m{max-width:190px;white-space:normal}
-.tb-tabla tr.grupo td{background:var(--surface3);font-size:11px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;padding:4px 8px}
-.tb-c{white-space:nowrap}
-.tb-c .v{font-weight:800;font-size:14px}
-.tb-c .s{font-size:11px;color:var(--muted);white-space:normal;line-height:1.3}
-.tb-c.ok .v{color:var(--fg-ok)}.tb-c.warn .v{color:var(--fg-warn)}.tb-c.bad .v{color:var(--fg-r)}
-.tb-c.ok .v::before,.tb-c.warn .v::before,.tb-c.bad .v::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
-.tb-c.ok .v::before{background:var(--fg-ok)}.tb-c.warn .v::before{background:var(--fg-warn)}.tb-c.bad .v::before{background:var(--fg-r)}
-.tb-pie{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5}
-.tb-aj{margin-top:10px}.tb-aj .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px 12px;margin-top:8px}
-.tb-aj label{font-size:12px;color:var(--text2);display:flex;flex-direction:column;gap:3px}
-.tb-aj input{background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:6px 8px;font-size:13px}
-@media (max-width:760px){.tb-dec{grid-template-columns:1fr}.tb-scroll{overflow-x:auto}.tb-tabla{min-width:680px}}
-@media print{
-  @page{size:A4 landscape;margin:8mm}
-  :root,[data-theme]{--bg:#fff;--surface:#fff;--surface2:#fff;--surface3:#f1f1f1;--border:#d0d0d0;--text:#111;--text2:#333;--muted:#666;--white:#000;
-    --fg-ok:#137a3a;--fg-warn:#9a6200;--fg-r:#c62828}
-  body{background:#fff}
-  .wrap>*:not(#tablero){display:none!important}
-  .wrap{max-width:none;padding:0}
-  #tablero{border:0;box-shadow:none;padding:0;margin:0}
-  #tablero .no-print{display:none!important}
-  .tb-tabla{font-size:10.5px}.tb-tabla td,.tb-tabla th{padding:2.5px 6px}.tb-c .v{font-size:12.5px}.tb-c .s,.tb-tabla td.k .sub,.tb-tabla td.m{font-size:9px;line-height:1.2}.tb-tabla td.k b{font-size:11px}
-  .tb-tabla tr.grupo td{padding:2px 6px;font-size:8.5px}.tb-d .v{font-size:1.05rem}.tb-d{padding:5px 8px}.tb-d .s{font-size:9.5px;line-height:1.3}.tb-pie{font-size:8.5px;margin-top:4px}
-  #tablero .tb-cab{margin-bottom:6px}#tablero .tb-cab h3{font-size:13px}
-  .tb-dec{margin-bottom:6px;gap:6px}.tb-scroll{overflow:visible}.tb-tabla{min-width:0}
-  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="titulo">
-    <h2>Rendimiento</h2>
-    <p class="desc">Cruce de <b>Ventas e ingresos</b> con <b>Compras y gastos</b>: cuánto te deja realmente cada empresa (utilidad operativa, <b>sin IGV</b>), qué parte de las ventas se va en gastos, cuánto necesitas vender para cubrirlos y cuánto dinero entró y salió de verdad (flujo de caja, con IGV porque es el dinero real).</p>
-  </div>
+const { EMPRESAS_BI } = require('./comunes');
 
-  <div class="card" id="tablero">
-    <div class="tb-cab">
-      <div><h3 id="tb-titulo">Tablero de KPIs</h3><div class="desc" id="tb-sub" style="margin-top:2px">Calculando…</div></div>
-      <div class="fila no-print"><button class="btn btn-sec btn-sm" onclick="document.getElementById('tb-ajustes').toggleAttribute('open')">Ajustes</button><button class="btn btn-sm" onclick="window.print()">Imprimir</button></div>
-    </div>
-    <div id="tb-cuerpo"></div>
-    <details class="tb-aj no-print" id="tb-ajustes"><summary class="desc" style="cursor:pointer">Ajustes del tablero (supuestos)</summary><div id="tb-aj-form"></div></details>
-  </div>
+const esMes = v => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(v || ''));
+const r2 = n => Math.round((+n || 0) * 100) / 100;
+const ultimoDia = mes => { const [a, m] = mes.split('-').map(Number); return new Date(Date.UTC(a, m, 0)).getUTCDate(); };
+const mesMenos = (mes, n) => { const [a, m] = mes.split('-').map(Number); return new Date(Date.UTC(a, m - 1 - n, 1)).toISOString().slice(0, 7); };
+const CAMPOS_VENTA = ['ventas', 'num_ventas', 'ingresos', 'margen', 'base_margen', 'ingreso_items', 'compras', 'ventas_netas', 'margen_neto', 'base_neta'];
+const IGV_DE_FACTURA = 0.18 / 1.18;   // parte de un monto con IGV que es IGV
 
-  <div class="card">
-    <div class="fila">
-      <span class="lbl">Empresa</span><div class="seg" id="f-empresa"></div>
-      <span class="lbl" style="margin-left:6px">Hasta</span>
-      <span class="fila" style="gap:4px"><button class="btn btn-sec btn-sm" onclick="moverMes(-1)" aria-label="Mes anterior">‹</button><input type="month" id="f-hasta" onchange="cargar()"><button class="btn btn-sec btn-sm" onclick="moverMes(1)" aria-label="Mes siguiente">›</button></span>
-      <span class="lbl" style="margin-left:6px">Ver</span>
-      <div class="seg" id="f-meses">
-        <button data-v="6" onclick="setMeses(6)">6 meses</button>
-        <button data-v="12" class="on" onclick="setMeses(12)">12 meses</button>
-        <button data-v="24" onclick="setMeses(24)">24 meses</button>
-      </div>
-    </div>
-  </div>
+// Arma la tabla de rendimiento a partir de las filas de ventas y de gastos.
+// Función pura (sin base de datos) para poder probarla.
+function calcularRendimiento({ meses, filasVentas, gastos, empresa, mesEnCurso, empresasIGV }) {
+  const empresas = empresa ? [empresa] : Object.keys(EMPRESAS_BI).map(Number);
+  const grupos = empresa ? [String(empresa)] : [...empresas.map(String), 'T'];
+  const conIGV = new Set((empresasIGV || Object.keys(EMPRESAS_BI)).map(Number));
+  // Primer mes con gastos por empresa (si el módulo de gastos es antiguo, el global)
+  const pm = gastos.primer_mes_empresa || null;
+  const primerMes = cid => pm ? (pm[cid] || null) : (gastos.primer_mes || null);
+  const primerMesGrupo = g => {
+    if (g !== 'T') return primerMes(+g);
+    const ms = Object.keys(EMPRESAS_BI).map(c => primerMes(+c));
+    return ms.some(m => !m) ? null : ms.sort().at(-1);   // el total: desde que TODAS anotan
+  };
+  const conGastos = (mes, g) => { const p = primerMesGrupo(g); return !!p && mes >= p; };
 
-  <div class="card" id="mes-card">
-    <h3 id="mes-titulo">Este mes</h3>
-    <div class="kpis" id="mes-kpis" style="margin-bottom:10px"></div>
-    <div style="position:relative;height:260px"><canvas id="graf-mes" role="img" aria-label="Ingresos y egresos acumulados del mes con proyección al cierre"></canvas></div>
-    <p class="sub" style="margin-top:6px" id="mes-nota"></p>
-    <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">Lo que falta pagar este mes</summary><div id="mes-pend" style="margin-top:6px"></div></details>
-  </div>
+  const base = () => ({ ...Object.fromEntries(CAMPOS_VENTA.map(c => [c, 0])), gastos: 0, gastos_brutos: 0, no_resultado: 0, fijos: 0, fijos_plantilla: 0,
+    merc_caja: 0, gastos_tarjeta: 0, pagos_tarjeta: 0, salidas_cuenta: 0 });
+  const celdas = {}; // grupo → mes → valores
+  grupos.forEach(g => { celdas[g] = {}; meses.forEach(m => { celdas[g][m] = base(); }); });
+  const sumar = (mes, cid, fn) => {
+    const destinos = [];
+    if (celdas[String(cid)]) destinos.push(String(cid));
+    if (celdas.T) destinos.push('T');
+    destinos.forEach(g => { if (celdas[g][mes]) fn(celdas[g][mes]); });
+  };
+  filasVentas.forEach(f => sumar(f.periodo, f.company_id, c => CAMPOS_VENTA.forEach(k => { c[k] += +f[k] || 0; })));
+  // Filas antiguas sin montos netos: se usa el bruto
+  Object.values(celdas).forEach(porMes => Object.values(porMes).forEach(c => {
+    if (!c.ventas_netas && c.ventas) c.ventas_netas = c.ventas;
+    if (!c.base_neta && c.base_margen) { c.base_neta = c.base_margen; c.margen_neto = c.margen; }
+  }));
+  const netoGasto = r => r.total - (conIGV.has(+r.company_id) ? (+r.total_factura || 0) * IGV_DE_FACTURA : 0);
+  gastos.por_categoria.forEach(r => sumar(r.mes, r.company_id, c => {
+    if (r.en_resultado) { c.gastos += netoGasto(r); c.gastos_brutos += r.total; c.fijos += r.fijos; c.fijos_plantilla += r.fijos_plantilla || 0; }
+    else c.no_resultado += r.total;
+  }));
+  // Caja: lo que salió de cada empresa (cuenta que pagó)
+  const porCuenta = Array.isArray(gastos.por_cuenta);
+  (gastos.por_cuenta || []).forEach(x => sumar(x.mes, x.company_id, c => { c.salidas_cuenta += x.total; }));
+  // Caja: mercadería y gastos con tarjeta en el mes en que realmente sale el dinero
+  const conCaja = Array.isArray(gastos.caja);
+  (gastos.caja || []).forEach(x => sumar(x.mes, x.company_id, c => {
+    c.merc_caja += x.merc_caja; c.gastos_tarjeta += x.gastos_tarjeta; c.pagos_tarjeta += x.pagos_tarjeta; }));
 
-  <div id="avisos"></div>
-  <div class="kpis" id="kpis"></div>
-
-  <div class="dos">
-    <div class="card">
-      <h3 id="cas-titulo">De las ventas a la utilidad</h3>
-      <div style="position:relative;height:300px"><canvas id="graf-cascada" role="img" aria-label="Cascada de ventas netas a utilidad operativa"></canvas></div>
-      <p class="sub" style="margin-top:6px" id="cas-nota"></p>
-    </div>
-    <div class="card">
-      <h3 id="graf-titulo">Margen bruto, gastos y utilidad por mes</h3>
-      <div style="position:relative;height:300px"><canvas id="graf" role="img" aria-label="Gráfico de margen bruto, gastos y utilidad operativa por mes"></canvas></div>
-      <p class="sub" style="margin-top:6px">Sin IGV. El mes en curso va más claro: aún no está cerrado.</p>
-    </div>
-  </div>
-
-  <div class="card"><h3>Estado de resultados (sin IGV)</h3><div class="tabla-wrap" id="er"></div>
-    <p class="sub" style="margin-top:8px" id="er-nota"></p></div>
-
-  <div class="card"><h3>Punto de equilibrio</h3><div id="equilibrio"></div></div>
-
-  <div class="dos">
-    <div class="card"><h3 id="cat-titulo">Gastos como % de las ventas</h3><div class="tabla-wrap" id="categorias"></div></div>
-    <div class="card"><h3>Entre empresas</h3><div id="entre"></div></div>
-  </div>
-
-  <div class="card"><h3>Flujo de caja</h3>
-    <div style="position:relative;height:260px;margin-bottom:10px"><canvas id="graf-flujo" role="img" aria-label="Cobros, pagos y caja acumulada por mes"></canvas></div>
-    <div class="tabla-wrap" id="flujo"></div>
-    <p class="sub" style="margin-top:8px">Dinero que entró (cobros, por la cuenta donde entró el pago) menos el que salió (gastos, retiros y préstamos, por la empresa dueña de la cuenta que pagó, y mercadería). Con IGV, porque es el dinero real. Lo que se compra <b>con tarjeta</b> cuenta en el mes en que <b>se paga la tarjeta</b>; lo de contado, en el mes de la compra. Un mes con utilidad puede tener flujo negativo si se compró mucha mercadería.</p></div>
-
-  <details class="card" id="cfg-card">
-    <summary style="cursor:pointer;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Ajustes de IGV</summary>
-    <div id="cfg" style="margin-top:12px"></div>
-  </details>
-</div>
-<div class="toast" id="toast"></div>
-
-<script>
-let TOKEN='';try{TOKEN=localStorage.getItem('admtoken')||'';}catch(e){}
-let EMPRESA='', MESES=12, D=null, M=null, CFG=null;
-const CH={};
-const esc=t=>String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-const soles=n=>n==null?'—':'S/ '+Number(n).toLocaleString('es-PE',{maximumFractionDigits:0});
-const pct=n=>n==null?'—':Number(n).toLocaleString('es-PE',{maximumFractionDigits:1})+'%';
-const MESN=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
-const mesTxt=(m,largo)=>{const [a,b]=m.split('-');return MESN[+b-1]+' '+(largo?a:a.slice(2));};
-const hoyLima=()=>new Date(Date.now()-5*3600e3).toISOString().slice(0,10);
-const hoyMes=()=>hoyLima().slice(0,7);
-function toast(m,ok){const t=document.getElementById('toast');t.textContent=m;t.className='toast'+(ok?' ok':'');t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',5000);}
-async function api(ep,method='GET',body){
-  const opt={method,headers:{'Authorization':'Bearer '+TOKEN}};
-  if(body){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body);}
-  const r=await fetch(ep,opt);
-  if(r.status===401)throw new Error('Sesión del portal expirada — vuelve a entrar al panel.');
-  const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Error');return d;
-}
-const empNom=id=>{if(id==='T')return 'Total (las dos empresas)';const e=D&&D.empresas.find(x=>x.id===+id);return e?e.nombre:'Empresa '+id;};
-const empCorto=id=>empNom(id).split(' ')[0];
-const cssVar=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const conAlfa=(col,a)=>{const m=col.match(/^#([0-9a-f]{6})$/i);if(!m)return col;const n=parseInt(m[1],16);return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`;};
-function grafico(id,cfg){if(CH[id])CH[id].destroy();CH[id]=new Chart(document.getElementById(id),cfg);}
-
-function setEmpresa(id){EMPRESA=id;cargar();}
-function setMeses(n){MESES=n;document.querySelectorAll('#f-meses button').forEach(b=>b.classList.toggle('on',+b.dataset.v===n));cargar();}
-function moverMes(n){const i=document.getElementById('f-hasta');const [a,m]=i.value.split('-').map(Number);i.value=new Date(Date.UTC(a,m-1+n,1)).toISOString().slice(0,7);cargar();}
-
-let PET=0;
-async function cargar(){
-  const n=++PET;
-  try{
-    const q=new URLSearchParams({hasta:document.getElementById('f-hasta').value,meses:MESES});if(EMPRESA)q.set('empresa',EMPRESA);
-    const d=await api('/api/rendimiento?'+q);if(n!==PET)return;
-    D=d;pintar();
-  }catch(e){toast(e.message);document.getElementById('kpis').innerHTML=`<div class="vacio">${esc(e.message)}</div>`;}
-  cargarMes();
-}
-
-
-// ══ TABLERO DE KPIs ══════════════════════════════════════════════════════
-// Una hoja con lo esencial por empresa: ventas, margen, compras, deuda, caja y promoción.
-// Cada número con su meta y color (verde = bien, ámbar = atento, rojo = actuar).
-let TB=null;
-const solesK=n=>n==null?'—':(n<0?'− ':'')+'S/ '+Math.abs(Math.round(n)).toLocaleString('es-PE');
-const vez=n=>n==null?'—':Number(n).toLocaleString('es-PE',{maximumFractionDigits:2})+'×';
-const fechaTxt=f=>f?f.split('-').reverse().join('/'):'';
-async function cargarTablero(){
-  try{TB=await api('/api/rendimiento/tablero');pintarTablero();}
-  catch(e){document.getElementById('tb-cuerpo').innerHTML=`<div class="vacio">${esc(e.message)}</div>`;document.getElementById('tb-sub').textContent='';}
-}
-function filasTablero(c){
-  const cel=(v,s,e)=>({v,s,e});
-  return [
-    ['¿Cómo van las ventas?'],
-    ['Ventas del mes','Con IGV, hasta hoy, contra la meta del mes',x=>{const e=x.ventas_mes>=x.esperado_hoy?'ok':x.ventas_mes>=x.esperado_hoy*0.85?'warn':'bad';
-      return cel(solesK(x.ventas_mes),(x.avance_pct==null?'—':pct(x.avance_pct))+' de '+solesK(x.meta)+(x.meta_manual?' (meta tuya)':''),e);},
-      'Ir al ritmo: a hoy, la parte del mes que ya pasó'],
-    ['Te falta vender','Por día, para llegar a la meta',x=>cel(solesK(x.falta_por_dia)+'/día',x.piso?'Para no perder: '+solesK(x.piso)+' al mes':'',x.falta_por_dia<=0?'ok':null),'El piso es tu punto de equilibrio (gastos ÷ margen)'],
-    ['Crecimiento','Últimos 3 meses vs mismos meses del año pasado',x=>{const v=x.crec_ano_pct??x.crec_trim_pct;return cel(v==null?'—':(v>0?'+':'')+pct(v),'vs 3 meses anteriores: '+(x.crec_trim_pct==null?'—':(x.crec_trim_pct>0?'+':'')+pct(x.crec_trim_pct)),v==null?null:v>0?'ok':v>-5?'warn':'bad');},'Que crezca'],
-    ['¿Gano plata?'],
-    ['Margen bruto','Sin IGV: (venta − costo) ÷ venta, últimos 3 meses',x=>cel(pct(x.margen_pct),'3 meses antes: '+pct(x.margen_pct_antes),x.margen_pct==null||x.margen_pct_antes==null?null:x.margen_pct>=x.margen_pct_antes-1?'ok':x.margen_pct>=x.margen_pct_antes-3?'warn':'bad'),'Que no baje'],
-    ['Utilidad operativa','Margen − todos los gastos, promedio mensual',x=>x.utilidad_prom==null?cel('—','faltan gastos anotados',null):cel(solesK(x.utilidad_prom)+'/mes',pct(x.utilidad_pct)+' de las ventas',x.utilidad_prom<0?'bad':x.utilidad_pct>=c.utilidad_min_pct?'ok':'warn'),'Positiva; '+c.utilidad_min_pct+' % de las ventas o más'],
-    ['Punto de equilibrio','Lo mínimo que debes vender al mes',x=>{const prom=x.ventas_3m/3;return cel(solesK(x.piso)+'/mes','vendes en promedio '+solesK(prom),x.piso==null?null:prom>=x.piso*1.2?'ok':prom>=x.piso?'warn':'bad');},'Vender 20 % por encima'],
-    ['¿Cuánto debo comprar?'],
-    ['Días de inventario','Stock al costo ÷ costo de lo que vendes por día',x=>cel(x.dias_inventario==null?'—':x.dias_inventario+' días','stock '+solesK(x.inventario)+(x.en_camino?' + en camino '+solesK(x.en_camino):''),x.dias_inventario==null?null:x.dias_inventario>c.dias_inventario*2?'bad':x.dias_inventario>c.dias_inventario*1.4||x.dias_inventario<c.dias_inventario*0.6?'warn':'ok'),'Cerca de '+c.dias_inventario+' días'],
-    ['Compras ÷ costo vendido','Últimos 3 meses. Más de 1 = estás acumulando stock',x=>cel(vez(x.compras_vs_costo),'compraste '+solesK(x.compras_3m),x.compras_vs_costo==null?null:x.compras_vs_costo>1.5?'bad':x.compras_vs_costo>1.2||x.compras_vs_costo<0.6?'warn':'ok'),'Entre 0.8 y 1.2'],
-    ['Retorno del inventario','Margen de 12 meses ÷ stock: soles de margen por cada sol en stock',x=>cel(vez(x.gmroi),'',x.gmroi==null?null:x.gmroi>=2?'ok':x.gmroi>=1?'warn':'bad'),'2× o más'],
-    ['¿Cuánta deuda aguanto?'],
-    ['Pagos de deuda ÷ cobros','Lo que pagas este mes de tarjetas ÷ lo que cobras en un mes',x=>cel(pct(x.cuota_pct),solesK(x.pagos_deuda_mes)+' de '+solesK(x.cobros_mes),x.cuota_pct==null?null:x.cuota_pct<=c.cuota_max_pct?'ok':x.cuota_pct<=50?'warn':'bad'),'Hasta '+c.cuota_max_pct+' %'],
-    ['Deuda ÷ utilidad del año','Deuda total ÷ utilidad operativa de 12 meses',x=>cel(x.deuda_x_utilidad==null?(x.deuda_total?'sin utilidad':'—'):vez(x.deuda_x_utilidad),'deuda '+solesK(x.deuda_total),x.deuda_x_utilidad==null?(x.deuda_total?'warn':null):x.deuda_x_utilidad<=c.deuda_max_x_utilidad?'ok':x.deuda_x_utilidad<=2?'warn':'bad'),'Hasta '+c.deuda_max_x_utilidad+'× (más de 2× es peligro)'],
-    ['Colchón','Dinero ÷ gastos fijos del mes',x=>cel(x.colchon_meses==null?'—':x.colchon_meses+' meses',x.dinero==null?'sin saldos anotados':'dinero '+solesK(x.dinero)+(x.saldo_fecha?' ('+fechaTxt(x.saldo_fecha)+')':''),x.colchon_meses==null?null:x.colchon_meses>=3?'ok':x.colchon_meses>=1.5?'warn':'bad'),'3 a 6 meses'],
-    ['¿Entra la plata? ¿Promociono?'],
-    ['Cobro','Cobrado ÷ vendido (3 meses) y días que tardan en pagarte',x=>cel(pct(x.cobro_pct),x.dias_cobro==null?'':x.dias_cobro+' días de ventas por cobrar',x.cobro_pct==null?null:x.cobro_pct>=90&&(x.dias_cobro??0)<=15?'ok':x.cobro_pct>=75?'warn':'bad'),'90 % o más; 15 días o menos'],
-    ['Presupuesto de promoción','Lo que puedes gastar al mes sin bajar de la utilidad mínima',x=>cel(x.promo_presupuesto==null?'—':solesK(x.promo_presupuesto)+'/mes','hoy gastas '+solesK(x.promo_prom)+'/mes'+(x.promo_ventas_por_sol?' · S/ '+x.promo_ventas_por_sol+' vendidos por cada S/ 1':''),null),'Hasta '+c.promo_max_pct+' % de las ventas']
-  ];
-}
-function pintarTablero(){
-  const d=TB,c=d.cfg,G=d.grupos,emps=['1','2','T'];
-  const nom=g=>g==='T'?'Total':esc(empNom(g));
-  document.getElementById('tb-titulo').textContent='Tablero de KPIs · '+mesTxt(d.mes,true);
-  document.getElementById('tb-sub').innerHTML=`Al ${fechaTxt(d.hoy)} (día ${d.dia} de ${d.dias_mes}). Promedios de los últimos 3 meses completos (${d.meses_ref.ultimos_3.slice().reverse().map(m=>mesTxt(m)).join(', ')}).`;
-  // Las tres decisiones del mes
-  const lin=(g,t)=>`<div><b>${g==='1'?'Diseños':'Christopher'}:</b> ${t}</div>`;
-  const comp=g=>{const x=G[g];if(x.compra_sugerida==null)return 'anota saldos para calcularlo';
-    return `<b>${solesK(x.compra_sugerida)}</b> <span style="color:var(--muted)">(${x.compra_limita==='dinero'?'te limita el dinero: necesitarías '+solesK(x.necesidad):x.necesidad<=0?'tienes stock suficiente':'lo que necesitas para '+c.dias_inventario+' días'})</span>`;};
-  const deu=g=>{const x=G[g];const a=x.deuda_margen==null?'sin utilidad suficiente para endeudarse':x.deuda_margen>0?'puede deber '+solesK(x.deuda_margen)+' más':'ya debe '+solesK(-x.deuda_margen)+' de más';
-    return a+` · cuota: ${x.cuota_margen>=0?'le quedan '+solesK(x.cuota_margen)+' al mes':'pasa el límite por '+solesK(-x.cuota_margen)}`;};
-  const pro=g=>{const x=G[g];return x.promo_presupuesto==null?'faltan gastos anotados':'<b>'+solesK(x.promo_presupuesto)+'</b>/mes'+(x.promo_limita==='utilidad'?' (lo limita la utilidad)':'');};
-  const tot=k=>solesK(G.T[k]);
-  let h=`<div class="tb-dec">
-    <div class="tb-d"><div class="t">1 · Compra sugerida este mes</div><div class="v">${tot('compra_sugerida')}</div><div class="s">${lin('1',comp('1'))}${lin('2',comp('2'))}${G['1'].reserva_renta?`<div>Diseños ya separa ${solesK(G['1'].reserva_renta)} para la renta.</div>`:''}</div></div>
-    <div class="tb-d"><div class="t">2 · Deuda que puedes tolerar</div><div class="v">${G.T.deuda_margen==null?'—':G.T.deuda_margen>0?'+ '+tot('deuda_margen'):'Bájala'}</div><div class="s">${lin('1',deu('1'))}${lin('2',deu('2'))}</div></div>
-    <div class="tb-d"><div class="t">3 · Promoción</div><div class="v">${G.T.promo_presupuesto==null?'—':tot('promo_presupuesto')+'/mes'}</div><div class="s">${lin('1',pro('1'))}${lin('2',pro('2'))}</div></div>
-  </div>`;
-  // Tabla de KPIs
-  h+='<div class="tb-scroll"><table class="tb-tabla"><thead><tr><th>Indicador</th>'+emps.map(g=>`<th>${nom(g)}</th>`).join('')+'<th>Meta</th></tr></thead><tbody>'+
-    filasTablero(c).map(f=>{
-      if(f.length===1)return `<tr class="grupo"><td colspan="5">${f[0]}</td></tr>`;
-      const [k,def,fn,meta]=f;
-      return `<tr><td class="k"><b>${k}</b><div class="sub">${def}</div></td>`+emps.map(g=>{const r=fn(G[g]);return `<td class="tb-c ${r.e||''}"><div class="v">${r.v}</div><div class="s">${r.s||''}</div></td>`;}).join('')+`<td class="m">${meta}</td></tr>`;
-    }).join('')+'</tbody></table></div>';
-  const avisos=[];
-  if(!G['2'].utilidad_prom&&G['2'].utilidad_prom!==0)avisos.push('Christopher todavía no tiene 3 meses con gastos anotados: su utilidad, deuda tolerable y promoción aparecerán cuando los tenga.');
-  if(d.en_camino.length)avisos.push('En camino (aprox., valor de factura sin flete ni impuestos): '+d.en_camino.map(i=>esc(i.factura||i.codigo)+' '+solesK(i.soles)).join(', ')+'.');
-  h+=`<div class="tb-pie">Verde = bien · ámbar = atento · rojo = actuar. Meta automática = (mismo mes del año pasado + promedio de 3 meses) ÷ 2 + ${c.crecimiento_meta_pct} %. Compra sugerida = lo que necesitas para ${c.dias_inventario} días de venta (al costo) − stock − en camino, sin pasar del dinero libre + lo que puedes cargar a tarjetas. Deuda tolerable = ${c.deuda_max_x_utilidad}× la utilidad de 12 meses. ${avisos.join(' ')}</div>`;
-  document.getElementById('tb-cuerpo').innerHTML=h;
-  // Ajustes
-  const campos=[['dias_inventario','Días de inventario que quieres tener'],['utilidad_min_pct','Utilidad mínima (% de ventas)'],['promo_max_pct','Tope de promoción (% de ventas)'],['crecimiento_meta_pct','Crecimiento de la meta automática (%)'],
-    ['meta_1','Meta manual Diseños (S/, vacío = automática)'],['meta_2','Meta manual Christopher (S/, vacío = automática)'],['renta_anual_ultima','Renta anual pagada por Diseños el último año (S/)'],['renta_tasa_pct','Si no: % de la utilidad para reservar renta'],
-    ['deuda_max_x_utilidad','Deuda máxima (veces la utilidad anual)'],['cuota_max_pct','Pagos de deuda máximos (% de cobros)']];
-  document.getElementById('tb-aj-form').innerHTML=`<div class="grid">${campos.map(([k,t])=>`<label>${t}<input type="number" step="any" min="0" id="tbc-${k}" value="${c[k]??''}" ${d.maestro?'':'disabled'}></label>`).join('')}</div>`+
-    (d.maestro?'<div style="margin-top:8px"><button class="btn btn-sm" onclick="guardarAjustesTablero()">Guardar ajustes</button></div>':'<p class="desc">Solo el administrador maestro puede cambiarlos.</p>');
-}
-async function guardarAjustesTablero(){
-  const b={};document.querySelectorAll('#tb-aj-form input').forEach(i=>{b[i.id.slice(4)]=i.value;});
-  try{await api('/api/rendimiento/tablero-config','PUT',b);toast('Ajustes guardados',1);cargarTablero();}catch(e){toast(e.message);}
-}
-
-// ── Este mes: ingresos vs egresos acumulados y proyección al cierre ──
-async function cargarMes(){
-  try{M=await api('/api/rendimiento/mes'+(EMPRESA?'?empresa='+EMPRESA:''));pintarMes();if(D)pintarEquilibrio();}
-  catch(e){document.getElementById('mes-kpis').innerHTML=`<div class="vacio">${esc(e.message)}</div>`;}
-}
-function pintarMes(){
-  const m=M, flujo=m.queda_para_comprar;
-  document.getElementById('mes-titulo').textContent='Este mes · '+mesTxt(m.mes,true)+(EMPRESA?' · '+empNom(EMPRESA):'');
-  document.getElementById('mes-kpis').innerHTML=[
-    {l:'Cobros al cierre',v:soles(m.ingresos_cierre),s:`cobrado hasta hoy ${soles(m.ingresos_hoy)} · proyección`},
-    {l:'Pagos al cierre',v:soles(m.egresos_cierre),s:`pagado hasta hoy ${soles(m.egresos_hoy)} + lo que falta`},
-    {l:'Flujo proyectado del mes',v:`<span class="${flujo<0?'neg':'pos'}">${soles(flujo)}</span>`,s:'cobros − pagos de este mes. Lo que puedes comprar (con tu saldo) está en Compras y gastos',a:1}
-  ].map(x=>`<div class="kpi ${x.a?'acc':''}"><div class="l">${x.l}</div><div class="v">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
-  document.getElementById('mes-nota').innerHTML=`Línea continua: lo real hasta hoy (día ${m.dia_hoy} de ${m.dias_mes}). Punteada: proyección. Cobros: desde hoy ${soles(m.prom_dia)} por día (tu promedio de los últimos 90 días; el mes pasado cobraste ${soles(m.mes_pasado)}). Pagos: gastos pagados, mercadería al contado y pagos de tarjeta; lo que falta son los gastos fijos pendientes, la tarjeta que vence este mes${m.prom_gasto_dia?` y ${soles(m.prom_gasto_dia)} por día de gastos variables (promedio de 90 días)`:''}. No incluye la mercadería que vayas a comprar ni el dinero que ya tenías en el banco.`;
-  document.getElementById('mes-pend').innerHTML=m.pendientes.length?'<table><tbody>'+m.pendientes.map(p=>`<tr><td style="text-align:left">${esc(p.concepto)}${p.vencido?' <span class="neg">(vencido)</span>':''}</td><td>${fechaD(p.dia)}</td><td>${soles(p.monto)}</td></tr>`).join('')+'</tbody></table>':'<span class="sub">Nada pendiente.</span>';
-  const cI=cssVar('--s-margen'),cE=cssVar('--s-gastos'),grid=cssVar('--grid'),tx=cssVar('--muted');
-  const lbl=m.serie.map(x=>+x.dia.slice(8,10));
-  const ds=[
-    {label:'Cobros',data:m.serie.map(x=>x.ingresos),borderColor:cI,backgroundColor:cI,borderWidth:2,pointRadius:0,tension:.2},
-    {label:'Cobros (proyección)',data:m.serie.map(x=>x.ingresos_proy),borderColor:cI,backgroundColor:cI,borderWidth:2,borderDash:[6,5],pointRadius:0,tension:.2},
-    {label:'Pagos',data:m.serie.map(x=>x.egresos),borderColor:cE,backgroundColor:cE,borderWidth:2,pointRadius:0,stepped:true},
-    {label:'Pagos (proyección)',data:m.serie.map(x=>x.egresos_proy),borderColor:cE,backgroundColor:cE,borderWidth:2,borderDash:[6,5],pointRadius:0,stepped:true}
-  ];
-  grafico('graf-mes',{type:'line',data:{labels:lbl,datasets:ds},options:{
-    responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-    scales:{x:{grid:{display:false},ticks:{color:tx,font:{size:11},maxTicksLimit:16},title:{display:true,text:'día del mes',color:tx,font:{size:11}}},
-      y:{beginAtZero:true,grid:{color:grid},border:{display:false},ticks:{color:tx,font:{size:11},callback:v=>'S/ '+Number(v).toLocaleString('es-PE')}}},
-    plugins:{legend:{position:'bottom',labels:{color:cssVar('--text2'),boxWidth:12,boxHeight:12,padding:14,font:{size:12},filter:i=>!/proyección/.test(i.text)}},
-      tooltip:{filter:i=>i.raw!=null,callbacks:{title:it=>'Día '+it[0].label,label:c=>`${c.dataset.label}: ${soles(c.raw)}`}}}
-  }});
-}
-const fechaD=f=>f?f.slice(8,10)+'/'+f.slice(5,7):'';
-
-const grupoPrincipal=()=>EMPRESA?String(EMPRESA):'T';
-function pintar(){
-  const d=D;
-  document.getElementById('f-empresa').innerHTML=`<button class="${EMPRESA===''?'on':''}" onclick="setEmpresa('')">Todas</button>`+
-    d.empresas.map(e=>`<button class="${String(EMPRESA)===String(e.id)?'on':''}" onclick="setEmpresa('${e.id}')"><span class="dot" style="background:var(--e${e.id})"></span>${esc(e.nombre)}</button>`).join('');
-  const g=grupoPrincipal(), filas=d.resultado[g], conG=filas.filter(x=>x.con_gastos);
-  const pm=d.primer_mes_grupo[g];
-  // Avisos
-  let av='';
-  const sinG=(d.empresas_sin_gastos||[]).filter(c=>!EMPRESA||+EMPRESA===c);
-  if(!d.primer_mes_gastos)av+=`<div class="aviso">Todavía no hay gastos anotados en <b>Compras y gastos</b>. Por ahora solo se ve el margen bruto; la utilidad, el punto de equilibrio y el flujo de caja aparecen en cuanto anotes los gastos de un mes.</div>`;
-  else if(sinG.length)av+=`<div class="aviso">${sinG.map(c=>'<b>'+esc(empNom(c))+'</b>').join(' y ')} no ${sinG.length>1?'tienen':'tiene'} gastos anotados: su utilidad no se calcula${EMPRESA?'':', y la del total tampoco (sería solo margen, sin restar sus gastos)'}.</div>`;
-  else if(pm&&pm>d.meses[0])av+=`<div class="aviso info">Los gastos ${EMPRESA?'de esta empresa ':'de las dos empresas '}se anotan desde <b>${mesTxt(pm,true)}</b>. Antes de ese mes solo hay margen bruto (la utilidad sale "—").</div>`;
-  if(d.mes_en_curso&&d.meses.includes(d.mes_en_curso))av+=`<div class="aviso info"><b>${mesTxt(d.mes_en_curso,true)}</b> está en curso: sus cifras todavía van a cambiar.</div>`;
-  document.getElementById('avisos').innerHTML=av;
-  // KPIs (ventana; la utilidad solo en los meses con gastos)
-  const s=(arr,k)=>arr.reduce((a,x)=>a+(+x[k]||0),0);
-  const conMB=filas.filter(x=>x.margen_bruto!=null);
-  const ventas=s(filas,'ventas_netas'), mb=s(conMB,'margen_bruto'), vMB=s(conMB,'ventas_netas');
-  const vG=s(conG,'ventas_netas'), gas=s(conG,'gastos'), util=s(conG,'utilidad'), flujo=s(conG,'flujo');
-  const rango=conG.length?`${mesTxt(conG[0].mes)} – ${mesTxt(conG[conG.length-1].mes)}`:'';
-  const k=[
-    {l:'Ventas (sin IGV)',v:soles(ventas),s:`últimos ${d.meses.length} meses`,a:1},
-    {l:'Margen bruto',v:soles(mb),s:vMB?pct(mb/vMB*100)+' de las ventas':'—'},
-    {l:'Gastos',v:conG.length?soles(gas):'—',s:conG.length?`${pct(vG?gas/vG*100:null)} de las ventas · ${rango}`:'sin gastos anotados'},
-    {l:'Utilidad operativa',v:conG.length?`<span class="${util<0?'neg':'pos'}">${soles(util)}</span>`:'—',s:conG.length?`${pct(vG?util/vG*100:null)} de las ventas · ${rango} · antes de impuesto a la renta`:'falta anotar gastos',a:1},
-    {l:'Flujo de caja',v:conG.length?`<span class="${flujo<0?'neg':''}">${soles(flujo)}</span>`:'—',s:conG.length?'cobros − pagos − mercadería · '+rango:'falta anotar gastos'}
-  ];
-  document.getElementById('kpis').innerHTML=k.map(x=>`<div class="kpi ${x.a?'acc':''}"><div class="l">${x.l}</div><div class="v">${x.v}</div><div class="s">${x.s}</div></div>`).join('');
-  pintarGrafico(filas);pintarCascada(g);
-  pintarER();pintarEquilibrio();pintarCategorias();pintarEntre();pintarFlujo();pintarConfig();
-}
-
-function pintarGrafico(filas){
-  document.getElementById('graf-titulo').textContent='Margen bruto, gastos y utilidad por mes'+(EMPRESA?' — '+empCorto(EMPRESA):'');
-  const cM=cssVar('--s-margen'),cG=cssVar('--s-gastos'),cU=cssVar('--s-utilidad'),grid=cssVar('--grid'),tx=cssVar('--muted');
-  const claro=(col,arr)=>arr.map(x=>x.en_curso?conAlfa(col,.4):col);
-  const ds=[
-    {type:'bar',label:'Margen bruto',data:filas.map(x=>x.margen_bruto),backgroundColor:claro(cM,filas),borderRadius:4,borderSkipped:'start',maxBarThickness:28,order:2},
-    {type:'bar',label:'Gastos',data:filas.map(x=>x.gastos),backgroundColor:claro(cG,filas),borderRadius:4,borderSkipped:'start',maxBarThickness:28,order:2},
-    {type:'line',label:'Utilidad operativa',data:filas.map(x=>x.utilidad),borderColor:cU,backgroundColor:cU,borderWidth:2,pointRadius:4,pointHoverRadius:6,tension:.25,spanGaps:false,order:1}
-  ];
-  grafico('graf',{data:{labels:filas.map(x=>mesTxt(x.mes)),datasets:ds},options:{
-    responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-    scales:{x:{grid:{display:false},ticks:{color:tx,font:{size:11}}},y:{grid:{color:grid},border:{display:false},ticks:{color:tx,font:{size:11},callback:v=>'S/ '+Number(v).toLocaleString('es-PE')}}},
-    plugins:{legend:{position:'bottom',labels:{color:cssVar('--text2'),boxWidth:12,boxHeight:12,padding:14,font:{size:12}}},
-      tooltip:{callbacks:{title:it=>mesTxt(filas[it[0].dataIndex].mes,true)+(filas[it[0].dataIndex].en_curso?' (en curso)':''),label:c=>`${c.dataset.label}: ${c.raw==null?'sin gastos anotados':soles(c.raw)}`}}}
-  }});
-}
-
-// Cascada del período con gastos: ventas netas → costo → margen → cada grupo de gastos → utilidad
-function pintarCascada(g){
-  const filas=D.resultado[g].filter(x=>x.con_gastos&&x.margen_bruto!=null);
-  const cv=document.getElementById('graf-cascada');
-  if(!filas.length){if(CH['graf-cascada']){CH['graf-cascada'].destroy();delete CH['graf-cascada'];}document.getElementById('cas-nota').textContent='Aparece cuando haya meses con gastos anotados y costo conocido.';return;}
-  const s=k=>filas.reduce((a,x)=>a+(+x[k]||0),0);
-  const ventas=s('ventas_netas'),costo=s('costo_ventas'),mb=s('margen_bruto'),util=s('utilidad');
-  const cats=(D.categorias[g]||[]).filter(c=>c.en_resultado);
-  const top=cats.slice(0,5), otras=cats.slice(5).reduce((a,c)=>a+c.total,0);
-  const pasos=[{l:'Ventas netas',v:ventas,t:'tot'},{l:'Costo',v:-costo},{l:'Margen bruto',v:mb,t:'tot'},
-    ...top.map(c=>({l:c.categoria.replace(/\s*\(.*\)$/,''),v:-c.total})),...(otras?[{l:'Otros gastos',v:-otras}]:[]),{l:'Utilidad operativa',v:util,t:'tot'}];
-  let acc=0;const datos=pasos.map(p=>{if(p.t){acc=p.v;return [0,p.v];}const a=acc;acc+=p.v;return [a,acc];});
-  const cM=cssVar('--s-margen'),cG=cssVar('--s-gastos'),tx=cssVar('--muted'),grid=cssVar('--grid'),cT=cssVar('--white');
-  grafico('graf-cascada',{type:'bar',data:{labels:pasos.map(p=>p.l),datasets:[{data:datos,backgroundColor:pasos.map(p=>p.t?(p.v<0?cG:cT):p.v<0?cG:cM),borderRadius:3,maxBarThickness:42}]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>{const p=pasos[c.dataIndex];return `${p.t?'':p.v<0?'− ':'+ '}${soles(Math.abs(p.v))}`+(ventas?` (${pct(Math.abs(p.v)/ventas*100)} de las ventas)`:'');}}}},
-      scales:{x:{grid:{display:false},ticks:{color:tx,font:{size:10.5},maxRotation:40,autoSkip:false}},y:{beginAtZero:true,grid:{color:grid},ticks:{color:tx,font:{size:11},callback:v=>'S/ '+Number(v).toLocaleString('es-PE')}}}}});
-  document.getElementById('cas-titulo').textContent='De las ventas a la utilidad · '+mesTxt(filas[0].mes)+(filas.length>1?' – '+mesTxt(filas[filas.length-1].mes):'');
-  document.getElementById('cas-nota').textContent=`Sin IGV. Suma de los meses con gastos anotados${filas.some(x=>x.en_curso)?' (incluye el mes en curso)':''}. Cada barra roja es una categoría de gasto; las 5 mayores van por separado.`;
-}
-
-function filaTabla(etq,vals,total,clase,fmt){
-  return `<tr class="${clase||''}"><td>${etq}</td>`+vals.map(v=>`<td class="${v==null||v===0?'cero':''}">${fmt(v)}</td>`).join('')+`<td>${fmt(total)}</td></tr>`;
-}
-function cabMeses(){const pm=D.primer_mes_grupo[grupoPrincipal()];return '<thead><tr><th></th>'+D.meses.map(m=>`<th class="${pm&&m>=pm?'':'sin-g'}" title="${pm&&m>=pm?'':'Sin gastos anotados'}">${mesTxt(m)}${m===D.mes_en_curso?' ·':''}</th>`).join('')+'<th>Total</th></tr></thead>';}
-const sum=(arr,k,soloG)=>{const xs=arr.filter(x=>!soloG||x.con_gastos);if(soloG&&!xs.length)return null;return xs.reduce((a,x)=>a+(+x[k]||0),0);};
-const nomGrupo=g=>g==='T'?'<b>Total (las dos empresas)</b>':`<span class="dot" style="background:var(--e${g})"></span><b>${esc(empNom(g))}</b>`;
-
-function pintarER(){
-  let h='<table>'+cabMeses()+'<tbody>';
-  D.grupos.forEach(g=>{
-    const f=D.resultado[g], conMB=f.filter(x=>x.margen_bruto!=null);
-    const v=sum(f,'ventas_netas'),mb=sum(conMB,'margen_bruto'),vMB=sum(conMB,'ventas_netas'),vG=sum(f,'ventas_netas',true),gas=sum(f,'gastos',true),u=sum(f,'utilidad',true);
-    if(D.grupos.length>1)h+=`<tr class="grupo"><td colspan="${D.meses.length+2}">${nomGrupo(g)}</td></tr>`;
-    h+=filaTabla('Ventas netas',f.map(x=>x.ventas_netas),v,'',soles);
-    h+=filaTabla('(−) Costo de lo vendido',f.map(x=>x.costo_ventas),sum(f,'costo_ventas'),'',soles);
-    h+=filaTabla('= Margen bruto',f.map(x=>x.margen_bruto),mb,'res',soles);
-    // % del total: solo sobre los meses que tienen margen (antes se dividía entre todas las ventas)
-    h+=filaTabla('Margen bruto %',f.map(x=>x.margen_pct),vMB?mb/vMB*100:null,'pct',pct);
-    h+=filaTabla('(−) Gastos',f.map(x=>x.gastos),gas,'',soles);
-    h+=filaTabla('= Utilidad operativa',f.map(x=>x.utilidad),u,'res',x=>x==null?'—':`<span class="${x<0?'neg':''}">${soles(x)}</span>`);
-    h+=filaTabla('Margen operativo %',f.map(x=>x.utilidad_pct),vG&&u!=null?u/vG*100:null,'pct',pct);
-    h+=filaTabla('Cobertura de costo',f.map(x=>x.cobertura),null,'pct',x=>x==null?'':pct(x));
+  const resultado = {};
+  grupos.forEach(g => {
+    resultado[g] = meses.map(mes => {
+      const c = celdas[g][mes];
+      const margenPct = c.base_neta > 0 ? c.margen_neto / c.base_neta : null;
+      const margenBruto = margenPct == null ? null : c.ventas_netas * margenPct;
+      const tiene = conGastos(mes, g);
+      const utilidad = tiene && margenBruto != null ? margenBruto - c.gastos : null;
+      const salidas = porCuenta ? c.salidas_cuenta : c.gastos_brutos + c.no_resultado;
+      const gastosCaja = salidas - (conCaja ? c.gastos_tarjeta - c.pagos_tarjeta : 0);
+      const comprasCaja = conCaja ? c.merc_caja : c.compras;
+      return {
+        mes, en_curso: mes === mesEnCurso,
+        ventas: r2(c.ventas), ventas_netas: r2(c.ventas_netas), num_ventas: c.num_ventas, ingresos: r2(c.ingresos), compras: r2(c.compras),
+        cobertura: c.ingreso_items > 0 ? Math.round(c.base_margen / c.ingreso_items * 1000) / 10 : null,
+        margen_pct: margenPct == null ? null : Math.round(margenPct * 1000) / 10,
+        margen_bruto: margenBruto == null ? null : r2(margenBruto),
+        costo_ventas: margenBruto == null ? null : r2(c.ventas_netas - margenBruto),
+        con_gastos: tiene,
+        gastos: tiene ? r2(c.gastos) : null,
+        no_resultado: tiene ? r2(c.no_resultado) : null,
+        fijos: tiene ? r2(c.fijos) : null,
+        fijos_plantilla: tiene ? r2(c.fijos_plantilla) : null,
+        utilidad: utilidad == null ? null : r2(utilidad),
+        utilidad_pct: utilidad != null && c.ventas_netas > 0 ? Math.round(utilidad / c.ventas_netas * 1000) / 10 : null,
+        // Flujo de caja: si hay datos de caja, la mercadería y los gastos con tarjeta
+        // cuentan cuando se pagan (contado = al comprar; tarjeta = fecha de pago)
+        gastos_caja: tiene ? r2(gastosCaja) : null,
+        compras_caja: tiene ? r2(comprasCaja) : null,
+        flujo: tiene ? r2(c.ingresos - gastosCaja - comprasCaja) : null
+      };
+    });
   });
-  document.getElementById('er').innerHTML=h+'</tbody></table>';
-  const c=D.config_igv;
-  document.getElementById('er-nota').innerHTML=`Todo <b>sin IGV</b>: ventas ÷ 1.18${c&&c.empresas_igv.length<D.empresas.length?' (solo en '+c.empresas_igv.map(empCorto).join(', ')+')':''}, costo ${c&&c.costo==='columna'&&c.columna_disponible?'sin impuesto deducible tomado del lote':c&&c.costo==='igual'?'del lote tal cual':'del lote ÷ 1.18'}, y a los gastos con factura se les resta el IGV (crédito fiscal). Si el IGV que pagas a SUNAT lo anotas como gasto, sácalo del resultado (categoría que no cuente en el resultado) para no restarlo dos veces. Margen bruto = ventas netas × margen % de las líneas con costo conocido (la <b>cobertura</b>). La utilidad es <b>operativa</b>: antes del impuesto a la renta, y solo desde el primer mes con gastos anotados de cada empresa.`;
-}
 
-function pintarEquilibrio(){
-  if(!D)return;
-  const gs=D.grupos, hoy=hoyLima(), mesAct=hoy.slice(0,7), diaHoy=+hoy.slice(8,10), diasMes=new Date(Date.UTC(+hoy.slice(0,4),+hoy.slice(5,7),0)).getUTCDate();
-  const html=gs.map(g=>{
-    const e=D.equilibrio[g];
-    if(!e)return `<div class="eq"><div class="nom">${nomGrupo(g)}</div><p class="sub">Falta al menos un mes con gastos anotados.</p></div>`;
-    const meta=e.ventas_equilibrio_total, real=e.ventas_prom, max=Math.max(meta||0,real||0)*1.15||1;
-    const dif=meta?real-meta:null;
-    // Al ritmo de este mes: ¿qué día llegas al equilibrio?
-    const act=D.resultado[g].find(x=>x.mes===mesAct);
-    let ritmo='';
-    if(act&&meta&&diaHoy>0){
-      const porDia=act.ventas_netas/diaHoy, proy=porDia*diasMes;
-      if(act.ventas_netas>=meta)ritmo=`<p class="pos" style="margin-top:6px">Este mes ya pasaste el equilibrio (${soles(act.ventas_netas)} vendidos).</p>`;
-      else if(porDia>0){const dia=Math.ceil(meta/porDia);ritmo=dia<=diasMes?`<p style="margin-top:6px">Al ritmo de este mes (${soles(porDia)} por día) llegas al equilibrio el <b>día ${dia}</b>.</p>`:`<p class="neg" style="margin-top:6px">Al ritmo de este mes (${soles(porDia)} por día) cerrarías en ${soles(proy)}: <b>no llegas</b> al equilibrio, faltarían ${soles(meta-proy)}.</p>`;}
-    }
-    return `<div class="eq"><div class="nom">${nomGrupo(g)}</div>
-      <p>Con un margen bruto de <b>${pct(e.margen_pct)}</b>, para cubrir tus gastos fijos (<b>${soles(e.fijos_prom)}</b> al mes) necesitas vender <b>${soles(e.ventas_equilibrio_fijos)}</b> sin IGV; para cubrir todos tus gastos (<b>${soles(e.gastos_prom)}</b>), <b>${soles(meta)}</b> al mes.</p>
-      <div class="meter" title="Ventas promedio vs punto de equilibrio"><div class="fill" style="width:${Math.min(100,real/max*100)}%"></div>${meta?`<div class="marca" style="left:${meta/max*100}%" title="Punto de equilibrio"></div>`:''}</div>
-      <div class="meter-lbl"><span>Vendes en promedio ${soles(real)}</span><span>Equilibrio ${soles(meta)}</span></div>
-      ${dif!=null?`<p style="margin-top:8px" class="${dif<0?'neg':'pos'}"><b>${dif<0?'Te faltan':'Estás'} ${soles(Math.abs(dif))} ${dif<0?'al mes para cubrir los gastos':'por encima del equilibrio'}</b> (${Math.abs(dif/meta*100).toFixed(0)}%).</p>`:''}
-      ${ritmo}
-      <p class="sub" style="margin-top:6px">${e.fijos_origen==='definidos'?'Gastos fijos: costo mensual de los gastos fijos definidos (los anuales o semestrales se reparten por mes)'+(e.fijos_usd_sin_tc?'; los fijos en dólares no se incluyen porque aún no hay un tipo de cambio registrado':'')+'. ':''}Ventas y margen sin IGV: promedio de ${e.meses.map(m=>mesTxt(m)).join(', ')}.</p></div>`;
-  }).join('');
-  document.getElementById('equilibrio').innerHTML=`<div class="eq-grid">${html}</div>`;
-}
-
-function pintarCategorias(){
-  const g=grupoPrincipal(), cs=D.categorias[g]||[];
-  document.getElementById('cat-titulo').textContent='Gastos como % de las ventas'+(EMPRESA?' — '+empCorto(EMPRESA):'');
-  document.getElementById('categorias').innerHTML=cs.length?
-    '<table><thead><tr><th>Categoría</th><th>Monto</th><th>% de ventas</th></tr></thead><tbody>'+
-    cs.map(c=>`<tr><td>${esc(c.categoria)}${c.en_resultado?'':' <span class="sub">(no es gasto)</span>'}</td><td>${soles(c.total)}</td><td><b>${pct(c.pct_ventas)}</b></td></tr>`).join('')+'</tbody></table>'
-    :'<div class="vacio">Sin gastos anotados en estos meses.</div>';
-}
-
-function pintarEntre(){
-  const ee=D.entre_empresas;
-  if(!ee.length){document.getElementById('entre').innerHTML='<div class="vacio">Ninguna empresa pagó gastos de la otra en estos meses.</div>';return;}
-  const neto={};ee.forEach(x=>{neto[x.beneficiaria]=(neto[x.beneficiaria]||0)+x.total;neto[x.pagadora]=(neto[x.pagadora]||0)-x.total;});
-  const deudor=Object.keys(neto).find(k=>neto[k]>0.004), acreedor=Object.keys(neto).find(k=>neto[k]<-0.004);
-  document.getElementById('entre').innerHTML='<table><tbody>'+ee.map(x=>`<tr><td>${esc(empCorto(x.pagadora))} pagó gastos de ${esc(empCorto(x.beneficiaria))}</td><td>${soles(x.total)}</td></tr>`).join('')+
-    `<tr class="res"><td>Saldo</td><td>${deudor&&acreedor?`${esc(empCorto(deudor))} debe ${soles(neto[deudor])} a ${esc(empCorto(acreedor))}`:'a mano'}</td></tr></tbody></table>
-    <p class="sub" style="margin-top:8px">Sin contar lo que ya se haya devuelto entre empresas.</p>`;
-}
-
-function pintarFlujo(){
-  const g=grupoPrincipal(), fg=D.resultado[g].filter(x=>x.con_gastos);
-  if(!fg.length){document.getElementById('flujo').innerHTML='<div class="vacio">Aparece cuando anotes los gastos de al menos un mes.</div>';if(CH['graf-flujo']){CH['graf-flujo'].destroy();delete CH['graf-flujo'];}return;}
-  // Gráfico: cobros arriba, pagos abajo, y la caja acumulada como línea
-  const cI=cssVar('--s-margen'),cE=cssVar('--s-gastos'),cU=cssVar('--s-utilidad'),tx=cssVar('--muted'),grid=cssVar('--grid');
-  let acG=0;const acumG=fg.map(x=>acG+=x.flujo);
-  grafico('graf-flujo',{data:{labels:fg.map(x=>mesTxt(x.mes)),datasets:[
-    {type:'bar',label:'Cobros',data:fg.map(x=>x.ingresos),backgroundColor:fg.map(x=>x.en_curso?conAlfa(cI,.4):cI),stack:'f',maxBarThickness:28,order:2},
-    {type:'bar',label:'Pagos y mercadería',data:fg.map(x=>-(x.gastos_caja+x.compras_caja)),backgroundColor:fg.map(x=>x.en_curso?conAlfa(cE,.4):cE),stack:'f',maxBarThickness:28,order:2},
-    {type:'line',label:'Caja acumulada',data:acumG,borderColor:cU,backgroundColor:cU,borderWidth:2,pointRadius:3,tension:.25,order:1}]},
-    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-      scales:{x:{stacked:true,grid:{display:false},ticks:{color:tx,font:{size:11}}},y:{stacked:true,grid:{color:grid},ticks:{color:tx,font:{size:11},callback:v=>'S/ '+Number(v).toLocaleString('es-PE')}}},
-      plugins:{legend:{position:'bottom',labels:{color:cssVar('--text2'),boxWidth:12,font:{size:12}}},tooltip:{callbacks:{label:c=>`${c.dataset.label}: ${soles(Math.abs(c.raw))}`}}}}});
-  let h='<table>'+cabMeses()+'<tbody>';
-  D.grupos.forEach(gr=>{
-    const f=D.resultado[gr];
-    if(D.grupos.length>1)h+=`<tr class="grupo"><td colspan="${D.meses.length+2}">${nomGrupo(gr)}</td></tr>`;
-    const solo=k=>f.map(x=>x.con_gastos?x[k]:null);
-    h+=filaTabla('Cobros',solo('ingresos'),sum(f,'ingresos',true),'',soles);
-    h+=filaTabla('(−) Gastos y retiros pagados',solo('gastos_caja'),sum(f,'gastos_caja',true),'',soles);
-    h+=filaTabla('(−) Mercadería pagada',solo('compras_caja'),sum(f,'compras_caja',true),'',soles);
-    h+=filaTabla('= Flujo del mes',f.map(x=>x.flujo),sum(f,'flujo',true),'res',x=>x==null?'—':`<span class="${x<0?'neg':''}">${soles(x)}</span>`);
-    let ac=0;const acum=f.map(x=>{if(x.flujo==null)return null;ac+=x.flujo;return ac;});
-    h+=filaTabla('Acumulado',acum,null,'pct',x=>x==null?'':`<span class="${x<0?'neg':''}">${soles(x)}</span>`);
+  // Gastos por categoría en la ventana (solo meses con gastos) y su % de las ventas netas
+  const categorias = {};
+  grupos.forEach(g => {
+    const mesesG = new Set(meses.filter(m => conGastos(m, g)));
+    const ventasG = resultado[g].filter(x => mesesG.has(x.mes)).reduce((a, x) => a + x.ventas_netas, 0);
+    const acc = {};
+    gastos.por_categoria.forEach(r => {
+      if (!mesesG.has(r.mes) || (g !== 'T' && String(r.company_id) !== g)) return;
+      const k = r.categoria_id; const a = acc[k] = acc[k] || { categoria: r.categoria || '(sin categoría)', en_resultado: r.en_resultado, total: 0 };
+      a.total += r.en_resultado ? netoGasto(r) : r.total;
+    });
+    categorias[g] = Object.values(acc).map(a => ({ ...a, total: r2(a.total),
+      pct_ventas: ventasG > 0 ? Math.round(a.total / ventasG * 1000) / 10 : null })).sort((a, b) => b.total - a.total);
   });
-  document.getElementById('flujo').innerHTML=h+'</tbody></table>';
+
+  // Punto de equilibrio: gastos fijos promedio de los últimos 3 meses con gastos
+  // (sin contar el mes en curso si hay meses cerrados) ÷ margen bruto %
+  // de esos mismos meses.
+  const equilibrio = {};
+  grupos.forEach(g => {
+    const conG = resultado[g].filter(x => x.con_gastos && x.margen_pct != null);
+    const cerrados = conG.filter(x => x.mes !== mesEnCurso);
+    const ref = (cerrados.length ? cerrados : conG).slice(-3);
+    if (!ref.length) { equilibrio[g] = null; return; }
+    const fijosPagados = ref.reduce((a, x) => a + x.fijos, 0) / ref.length;
+    // Pagos de gastos fijos definidos (se reemplazan por su costo mensual)
+    const fijosPlantillaPagados = ref.reduce((a, x) => a + (x.fijos_plantilla || 0), 0) / ref.length;
+    const gastosPagados = ref.reduce((a, x) => a + x.gastos, 0) / ref.length;
+    // Si hay gastos fijos definidos, se usa su costo MENSUAL (un anual repartido
+    // en 12 meses) en vez de lo pagado esos meses, para que un pago anual no
+    // dispare ni esconda el punto de equilibrio.
+    const fm = gastos.fijos_mensuales || {};
+    const usaDefinidos = (gastos.fijos_definidos || 0) > 0;
+    const fijosDefinidos = g === 'T' ? Object.values(fm).reduce((a, v) => a + v, 0) : (fm[g] || 0);
+    // fijos = costo mensual de los definidos + fijos marcados a mano sin definición
+    const fijos = usaDefinidos ? fijosDefinidos + Math.max(0, fijosPagados - fijosPlantillaPagados) : fijosPagados;
+    const gastosProm = usaDefinidos ? Math.max(0, gastosPagados - fijosPlantillaPagados) + fijosDefinidos : gastosPagados;
+    const ventas = ref.reduce((a, x) => a + x.ventas_netas, 0) / ref.length;
+    const mb = ref.reduce((a, x) => a + x.margen_bruto, 0);
+    const vt = ref.reduce((a, x) => a + x.ventas_netas, 0);
+    const pct = vt > 0 ? mb / vt : null;
+    equilibrio[g] = {
+      meses: ref.map(x => x.mes), fijos_prom: r2(fijos), gastos_prom: r2(gastosProm), ventas_prom: r2(ventas),
+      fijos_origen: usaDefinidos ? 'definidos' : 'pagados', fijos_usd_sin_tc: !!gastos.fijos_usd_sin_tc,
+      margen_pct: pct == null ? null : Math.round(pct * 1000) / 10,
+      ventas_equilibrio_fijos: pct > 0 ? r2(fijos / pct) : null,
+      ventas_equilibrio_total: pct > 0 ? r2(gastosProm / pct) : null
+    };
+  });
+
+  // Lo pagado entre empresas en la ventana y el saldo neto
+  const entre = {};
+  gastos.entre.forEach(e => { const k = e.pagadora + '>' + e.beneficiaria; entre[k] = (entre[k] || 0) + e.total; });
+  return {
+    meses, grupos, resultado, categorias, equilibrio,
+    primer_mes_gastos: gastos.primer_mes || null,
+    primer_mes_grupo: Object.fromEntries(grupos.map(g => [g, primerMesGrupo(g)])),
+    empresas_sin_gastos: Object.keys(EMPRESAS_BI).map(Number).filter(c => !primerMes(c)),
+    entre_empresas: Object.entries(entre).map(([k, total]) => { const [p, b] = k.split('>').map(Number); return { pagadora: p, beneficiaria: b, total: r2(total) }; })
+  };
 }
 
-// ── Ajustes de IGV (los cambia el maestro; los demás los ven) ──
-async function pintarConfig(){
-  try{CFG=await api('/api/bi-config');}catch(e){document.getElementById('cfg').innerHTML=`<div class="vacio">${esc(e.message)}</div>`;return;}
-  const c=CFG, dis=c.maestro?'':'disabled';
-  const op=(v,t,ayuda)=>`<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0;font-size:13px;color:var(--text2)"><input type="radio" name="cfg-costo" value="${v}" ${c.costo===v?'checked':''} ${dis} style="margin-top:3px"><span><b>${t}</b><br><span class="sub">${ayuda}</span></span></label>`;
-  document.getElementById('cfg').innerHTML=`<p class="sub" style="margin-bottom:8px">Cómo se quitan los impuestos para el margen y la utilidad. ${c.maestro?'':'Solo el administrador maestro puede cambiarlo.'}</p>
-    <div class="lbl" style="margin:8px 0 2px">Costo del lote</div>
-    ${op('columna','Usar el costo sin impuesto deducible del lote','El ERP guarda en cada lote el costo sin IGV/IPM recuperable ("cost_price_without_refund"). Si un lote no lo tiene, se usa su costo ÷ 1.18.'+(c.columna_disponible?'':' <b>Esta base no tiene esa columna: se usará ÷ 1.18.</b>'))}
-    ${op('dividir','Dividir el costo del lote entre 1.18','Para cuando el costo del lote incluye el IGV.')}
-    ${op('igual','El costo del lote ya está sin impuesto','Se usa tal cual.')}
-    <div class="lbl" style="margin:12px 0 4px">Empresas que cobran IGV en sus ventas</div>
-    ${c.empresas.map(e=>`<label style="display:inline-flex;gap:6px;align-items:center;margin-right:16px;font-size:13px;color:var(--text2)"><input type="checkbox" class="cfg-emp" value="${e.id}" ${c.empresas_igv.includes(e.id)?'checked':''} ${dis}> ${esc(e.nombre)}</label>`).join('')}
-    <p class="sub" style="margin-top:4px">Desmarca una empresa si está en el Nuevo RUS (sus precios no llevan IGV).</p>
-    ${c.maestro?'<button class="btn btn-sm" style="margin-top:12px" onclick="guardarConfig()">Guardar ajustes</button>':''}`;
-}
-async function guardarConfig(){
-  const costo=(document.querySelector('input[name=cfg-costo]:checked')||{}).value;
-  const empresas_igv=[...document.querySelectorAll('.cfg-emp:checked')].map(x=>+x.value);
-  try{await api('/api/bi-config','PUT',{costo,empresas_igv});toast('Ajustes guardados',1);cargar();}catch(e){toast(e.message);}
+// ═══ TABLERO DE KPIs ═══════════════════════════════════════════════════════
+// El servidor entrega el DETALLE (meses, marcas, cuentas, tarjetas, ventas por cobrar,
+// bancos) y la página calcula los KPIs: así se puede quitar un mes atípico, una marca
+// o una cuenta con un clic y ver el resultado al instante (también al imprimir).
+function detalleTablero({ hoy, meses, serie, rend, gastos, cap, marcas, cobrar, bancos, camino }) {
+  const mes = hoy.slice(0, 7), fin = mes + '-' + ultimoDia(mes);
+  const esMkt = r => r.en_resultado && /marketing|publicidad|promoci/i.test(r.categoria || '');
+  const out = {};
+  for (const g of Object.keys(EMPRESAS_BI)) {
+    const filas = serie.filas.filter(f => String(f.company_id) === g);
+    const res = rend.resultado[g] || [];
+    const c = (cap.empresas || []).find(e => String(e.company_id) === g) || null;
+    const tjs = (c && c.tarjetas) || [];
+    const conP = tjs.filter(t => t.puedes_cargar && t.proyeccion);
+    const disp = conP.reduce((a, t) => a + (t.disponible == null ? Infinity : Math.max(0, t.disponible)), 0);
+    out[g] = {
+      meses: meses.map(m => {
+        const f = filas.filter(x => x.periodo === m), sum = k => r2(f.reduce((a, x) => a + (+x[k] || 0), 0));
+        const rr = res.find(x => x.mes === m) || {};
+        return { mes: m, en_curso: m === mes, ventas: sum('ventas'), ventas_netas: sum('ventas_netas'), margen: sum('margen'), base_margen: sum('base_margen'),
+          margen_neto: sum('margen_neto'), base_neta: sum('base_neta'), compras: sum('compras'), ingresos: sum('ingresos'),
+          gastos: rr.gastos ?? null, utilidad: rr.utilidad ?? null,
+          promo: r2((gastos.por_categoria || []).filter(r => esMkt(r) && r.mes === m && String(r.company_id) === g).reduce((a, r) => a + (+r.total || 0), 0)) };
+      }),
+      marcas: marcas.filter(x => String(x.company_id) === g).sort((a, b) => b.stock - a.stock),
+      cuentas: c && c.saldo ? (c.saldo.cuentas || []).map(x => ({ nombre: x.nombre, fecha: x.fecha, monto: x.monto })) : [],
+      dinero: c && c.saldo ? c.saldo.estimado : null, saldo_fecha: c && c.saldo ? c.saldo.fecha_foto : null,
+      puede_hoy: c ? (c.puede_hoy ?? null) : null,
+      tarjetas: tjs.map(t => ({ nombre: t.nombre, usado: t.usado || 0, limite: t.limite,
+        pago_mes: r2((t.proximos_pagos || []).filter(p => p.fecha <= fin).reduce((a, p) => a + p.monto, 0)) })),
+      cargar_tarjeta: conP.length ? r2(Math.min(disp, Math.max(0, Math.min(...conP.map(t => t.proyeccion.con_ventas))))) : 0,
+      prestamo_neto: c ? (c.prestamo_neto || 0) : 0,
+      fijos_mes: c ? (c.fijos_mensual || 0) : 0,
+      por_cobrar: cobrar.filter(x => String(x.company_id) === g),
+      por_cobrar_total: c ? (c.por_cobrar || 0) : 0,
+      en_camino: r2((camino || {})[g] || 0),
+      bancos: (bancos || {})[g] || null
+    };
+  }
+  return out;
 }
 
-// Si el panel cambia el tema, redibujar los gráficos con los colores del tema nuevo
-new MutationObserver(()=>{if(D){pintarGrafico(D.resultado[grupoPrincipal()]);pintarCascada(grupoPrincipal());pintarFlujo();}if(M)pintarMes();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+module.exports = function registrarRendimiento({ app, authAdmin, requiereModulo, serieAgrupada, gastosMensuales }) {
+  const mRend = requiereModulo('rendimiento');
 
-document.getElementById('f-hasta').value=hoyMes();
-cargar();cargarTablero();
-</script>
-</body>
-</html>
+  app.get('/api/rendimiento', authAdmin, mRend, async (req, res) => {
+    try {
+      const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 7);
+      const hasta = esMes(req.query.hasta) ? req.query.hasta : hoy;
+      const n = [6, 12, 24, 36].includes(+req.query.meses) ? +req.query.meses : 12;
+      const meses = []; for (let i = n - 1; i >= 0; i--) meses.push(mesMenos(hasta, i));
+      const desde = meses[0] + '-01', fin = hasta + '-' + ultimoDia(hasta);
+      const empresa = EMPRESAS_BI[parseInt(req.query.empresa, 10)] ? parseInt(req.query.empresa, 10) : null;
+      const [serie, gastos] = await Promise.all([
+        serieAgrupada({ desde, hasta: fin, empresa, agrupar: 'mes' }),
+        gastosMensuales({ desde, hasta: fin, empresa })
+      ]);
+      const cfg = serie.config_igv || null;
+      const r = calcularRendimiento({ meses, filasVentas: serie.filas, gastos, empresa, mesEnCurso: hoy,
+        empresasIGV: cfg ? cfg.empresas_igv : null });
+      res.json({ ...r, hasta, mes_en_curso: meses.includes(hoy) ? hoy : null, config_igv: cfg,
+        empresas: Object.entries(EMPRESAS_BI).map(([id, nombre]) => ({ id: +id, nombre })),
+        historico: serie.historico });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+
+  // Mes en curso día a día: ingresos vs egresos acumulados y proyección al cierre
+  app.get('/api/rendimiento/mes', authAdmin, mRend, async (req, res) => {
+    try {
+      if (!gastosMensuales.mesEnCurso) return res.status(501).json({ error: 'Actualiza modulos/gastos.js' });
+      res.json(await gastosMensuales.mesEnCurso({ empresa: req.query.empresa }));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // ── Tablero de KPIs: detalle para calcular en la página ──
+  app.get('/api/rendimiento/tablero', authAdmin, mRend, async (req, res) => {
+    try {
+      if (!gastosMensuales.capacidad || !gastosMensuales.inventarioMarcas) return res.status(501).json({ error: 'Actualiza modulos/gastos.js' });
+      const hoy = new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10), mes = hoy.slice(0, 7);
+      const meses = []; for (let i = 15; i >= 0; i--) meses.push(mesMenos(mes, i));
+      const desde = meses[0] + '-01', fin = mes + '-' + ultimoDia(mes);
+      const [serie, gastos, cap, marcas, cobrar, camino, cfg, bancos] = await Promise.all([
+        serieAgrupada({ desde, hasta: fin, empresa: null, agrupar: 'mes' }),
+        gastosMensuales({ desde, hasta: fin, empresa: null }),
+        gastosMensuales.capacidad(null), gastosMensuales.inventarioMarcas(), gastosMensuales.porCobrarLista(),
+        gastosMensuales.enCamino(), gastosMensuales.leerCfgTablero(), gastosMensuales.resumenBancos().catch(() => null)
+      ]);
+      const cfgIgv = serie.config_igv || null;
+      const rend = calcularRendimiento({ meses, filasVentas: serie.filas, gastos, empresa: null, mesEnCurso: mes, empresasIGV: cfgIgv ? cfgIgv.empresas_igv : null });
+      res.json({ hoy, mes, dia: +hoy.slice(8, 10), dias_mes: ultimoDia(mes), meses, cfg,
+        detalle: detalleTablero({ hoy, meses, serie, rend, gastos, cap, marcas, cobrar, bancos, camino }),
+        empresas: Object.entries(EMPRESAS_BI).map(([id, nombre]) => ({ id: +id, nombre })),
+        en_camino: camino.items || [], tipo_cambio: cap.tipo_cambio || null, maestro: !!(req.admin && req.admin.maestro) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+  app.put('/api/rendimiento/tablero-config', authAdmin, mRend, async (req, res) => {
+    try {
+      if (!(req.admin && req.admin.maestro)) return res.status(403).json({ error: 'Solo el administrador maestro cambia los ajustes del tablero' });
+      res.json({ ok: true, cfg: await gastosMensuales.guardarCfgTablero(req.body || {}) });
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
+
+  return { _test: { calcularRendimiento, detalleTablero } };
+};

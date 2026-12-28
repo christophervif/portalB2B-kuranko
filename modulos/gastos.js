@@ -1486,9 +1486,15 @@ module.exports = function registrarGastos({ app, authAdmin, requiereModulo, prod
   // Devuelve los números leídos y la cuenta o tarjeta que mejor coincide. NO guarda
   // nada: la página llena "Actualizar saldos" y la persona revisa y guarda.
   // Usa GEMINI_API_KEY (la de Importaciones) y, si falla o no está, ANTHROPIC_API_KEY.
+  const CATS_MOV = ['cobro_venta', 'transferencia', 'pago_tarjeta', 'cambio_moneda', 'comision', 'interes', 'impuesto', 'planilla', 'proveedor', 'servicio', 'retiro_efectivo', 'compra', 'otro'];
   const PROMPT_ESTADO = `Eres un asistente contable en Perú. Este archivo es un estado de cuenta bancario (cuenta de ahorros/corriente) o de tarjeta de crédito. Devuelve ÚNICAMENTE un objeto JSON con esta forma:
-{"tipo":"tarjeta" o "cuenta","banco":string,"titular":string,"ultimos_digitos":string (últimos 4 dígitos de la cuenta o tarjeta),"moneda":"PEN" o "USD","fecha":"AAAA-MM-DD" (fecha de corte del estado, o fecha del saldo final),"saldo_final":number o null (solo cuentas: saldo disponible/contable al final),"deuda_total":number o null (solo tarjetas: deuda total o saldo total a la fecha de corte, en la moneda indicada),"pago_minimo":number o null,"pago_total_mes":number o null (pago total del mes / pago sin intereses),"fecha_pago":"AAAA-MM-DD" o null (último día de pago),"linea_credito":number o null}
-Si la tarjeta tiene deuda en soles y en dólares, usa la de soles en deuda_total y pago_total_mes, y agrega "deuda_usd": number y "pago_total_usd": number. Números sin separador de miles y con punto decimal. Si un dato no aparece, null.`;
+{"tipo":"tarjeta" o "cuenta","banco":string,"titular":string,"ultimos_digitos":string (últimos 4 dígitos),"moneda":"PEN" o "USD","fecha":"AAAA-MM-DD" (fecha de corte o del saldo final),"periodo_desde":"AAAA-MM-DD" o null,
+"saldo_inicial":number o null,"saldo_final":number o null (cuentas),"total_abonos":number o null,"total_cargos":number o null,
+"deuda_total":number o null (tarjetas: deuda total a la fecha de corte),"pago_minimo":number o null,"pago_total_mes":number o null,"fecha_pago":"AAAA-MM-DD" o null (último día de pago: la fecha límite para pagar el mes sin intereses),"linea_credito":number o null,"disponible":number o null,"tea_pct":number o null (tasa efectiva anual de compras),
+"intereses":number o null (intereses cobrados en el periodo),"comisiones":number o null (comisiones, membresía, portes, seguros, ITF del periodo),
+"deuda_usd":number o null,"pago_total_usd":number o null (si la tarjeta tiene deuda en dólares; deuda_total y pago_total_mes van en soles),
+"movimientos":[{"fecha":"AAAA-MM-DD","descripcion":string,"monto":number (positivo),"tipo":"abono" o "cargo","moneda":"PEN" o "USD","categoria":una de ${CATS_MOV.join(', ')}}]}
+En movimientos pon TODAS las líneas del periodo (no los subtotales). categoria: cobro_venta = abono de un cliente o pasarela (Izipay, Openpay, Niubiz, Yape/Plin de clientes); transferencia = entre cuentas propias o a/de terceros sin otra categoría clara; pago_tarjeta = pago de tarjeta de crédito; cambio_moneda = compra/venta de dólares; comision = comisiones, mantenimiento, ITF, portes, membresía, seguros; interes = intereses; impuesto = SUNAT, detracciones, tributos; planilla = sueldos; proveedor = pago a proveedor o importación; servicio = luz, agua, internet, teléfono, alquiler, suscripciones; retiro_efectivo = retiro en cajero o ventanilla; compra = consumo con tarjeta en comercios; otro = lo demás. Números sin separador de miles, punto decimal. Si un dato no aparece, null.`;
   async function textoDeExcel(buf, nombre) {
     if (/\.csv$/i.test(nombre || '')) return buf.toString('utf8').slice(0, 60000);
     const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
@@ -1515,7 +1521,7 @@ Si la tarjeta tiene deuda en soles y en dólares, usa la de soles en deuda_total
         : { type: 'image', source: { type: 'base64', media_type: mime, data: b64 } };
       const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-api-key': ak, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: process.env.GASTOS_CLAUDE_MODEL || 'claude-sonnet-5-5', max_tokens: 2000,
+        body: JSON.stringify({ model: process.env.GASTOS_CLAUDE_MODEL || 'claude-sonnet-5-5', max_tokens: 16000,
           messages: [{ role: 'user', content: [bloque, { type: 'text', text: PROMPT_ESTADO + '\nResponde solo con el JSON.' }] }] }) });
       const j = await r.json();
       if (!r.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + r.status);
@@ -1541,6 +1547,78 @@ Si la tarjeta tiene deuda en soles y en dólares, usa la de soles en deuda_total
     }).sort((a, b) => b.puntos - a.puntos);
     return { sugerida: cands[0] && cands[0].puntos >= 2 ? cands[0].ref : null, candidatos: cands };
   }
+  // Estados de cuenta leídos y sus movimientos: solo el maestro los sube y los ve; los
+  // movimientos se borran a los 6 meses (quedan los datos de cabecera: saldos, intereses…).
+  async function tablasEstados() {
+    await portalPool.query(`CREATE TABLE IF NOT EXISTS gas_estados (
+      id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, cuenta_ref VARCHAR(20) NULL, tipo VARCHAR(10) NOT NULL, banco VARCHAR(60) NOT NULL DEFAULT '',
+      ultimos VARCHAR(4) NOT NULL DEFAULT '', fecha DATE NULL, moneda CHAR(3) NOT NULL DEFAULT 'PEN', datos JSON NOT NULL,
+      archivo VARCHAR(120) NOT NULL DEFAULT '', creado_por VARCHAR(60) NOT NULL DEFAULT '', creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX (cuenta_ref), INDEX (fecha))`);
+    await portalPool.query(`CREATE TABLE IF NOT EXISTS gas_estado_mov (
+      id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, estado_id INT UNSIGNED NOT NULL, cuenta_ref VARCHAR(20) NULL, fecha DATE NOT NULL,
+      descripcion VARCHAR(200) NOT NULL DEFAULT '', monto DECIMAL(14,2) NOT NULL, tipo VARCHAR(6) NOT NULL, moneda CHAR(3) NOT NULL DEFAULT 'PEN',
+      categoria VARCHAR(20) NOT NULL DEFAULT 'otro', huella CHAR(40) NOT NULL, UNIQUE KEY (huella), INDEX (cuenta_ref, fecha))`);
+  }
+  const resumirMovs = movs => {
+    const r = {}; movs.forEach(m => { const k = m.categoria + ':' + m.tipo; r[k] = r2((r[k] || 0) + m.monto); }); return r;
+  };
+  async function guardarEstado(d, movs, ref, archivo, usuario) {
+    await tablasEstados();
+    const [r] = await portalPool.query(`INSERT INTO gas_estados SET ?`, [{ cuenta_ref: ref || null, tipo: d.tipo, banco: d.banco, ultimos: d.ultimos_digitos,
+      fecha: d.fecha, moneda: d.moneda, datos: JSON.stringify(d), archivo: String(archivo || '').slice(0, 120), creado_por: usuario }]);
+    const crypto = require('crypto');
+    for (const m of movs) {
+      // Huella: el mismo movimiento en dos estados que se solapan se guarda una sola vez
+      const huella = crypto.createHash('sha1').update([d.banco, d.ultimos_digitos, m.fecha, m.monto, m.tipo, m.descripcion].join('|')).digest('hex');
+      await portalPool.query(`INSERT IGNORE INTO gas_estado_mov (estado_id, cuenta_ref, fecha, descripcion, monto, tipo, moneda, categoria, huella) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [r.insertId, ref || null, m.fecha, m.descripcion, m.monto, m.tipo, m.moneda, m.categoria, huella]);
+    }
+    await portalPool.query(`DELETE FROM gas_estado_mov WHERE fecha < DATE_SUB(CURDATE(), INTERVAL 6 MONTH)`);
+    return r.insertId;
+  }
+  // Cambiar a qué cuenta corresponde un estado ya leído (cuando la sugerencia no era la correcta)
+  app.post('/api/gastos/estado-cuenta/:id/cuenta', authAdmin, mGas, async (req, res) => {
+    try {
+      if (!(req.admin && req.admin.maestro)) return res.status(403).json({ error: 'Solo el administrador maestro' });
+      await tablasEstados();
+      const ref = String((req.body || {}).cuenta_ref || '') || null;
+      if (ref && !(await listarCuentas(true)).some(c => c.ref === ref)) return res.status(400).json({ error: 'Cuenta inválida' });
+      await portalPool.query(`UPDATE gas_estados SET cuenta_ref = ? WHERE id = ?`, [ref, +req.params.id]);
+      await portalPool.query(`UPDATE gas_estado_mov SET cuenta_ref = ? WHERE estado_id = ?`, [ref, +req.params.id]);
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+  // Resumen de bancos para el tablero: por empresa, últimos 90 días de movimientos por
+  // categoría, y de cada tarjeta su último estado (intereses, comisiones, línea, TEA)
+  async function resumenBancos() {
+    await tablasEstados();
+    const cuentas = await listarCuentas(true), emp = Object.fromEntries(cuentas.map(c => [c.ref, c.company_id]));
+    const nom = Object.fromEntries(cuentas.map(c => [c.ref, c.nombre]));
+    const tc = await tcNumero() || 0;
+    const [movs] = await portalPool.query(`SELECT cuenta_ref, DATE_FORMAT(fecha, '%Y-%m') AS mes, categoria, tipo, moneda, SUM(monto) AS t, COUNT(*) AS n
+      FROM gas_estado_mov WHERE cuenta_ref IS NOT NULL AND fecha >= DATE_SUB(CURDATE(), INTERVAL 90 DAY) GROUP BY cuenta_ref, mes, categoria, tipo, moneda`);
+    const [ests] = await portalPool.query(`SELECT e.id, e.cuenta_ref, e.tipo, DATE_FORMAT(e.fecha, '%Y-%m-%d') AS fecha, e.datos FROM gas_estados e
+      JOIN (SELECT cuenta_ref, MAX(id) AS id FROM gas_estados WHERE cuenta_ref IS NOT NULL GROUP BY cuenta_ref) u ON u.id = e.id`);
+    const out = { 1: { categorias: {}, estados: [] }, 2: { categorias: {}, estados: [] } };
+    movs.forEach(m => { const c = emp[m.cuenta_ref]; if (!out[c]) return; const k = m.categoria + ':' + m.tipo;
+      const v = m.moneda === 'USD' ? +m.t * tc : +m.t; out[c].categorias[k] = r2((out[c].categorias[k] || 0) + v); });
+    ests.forEach(e => { const c = emp[e.cuenta_ref]; if (!out[c]) return; let d = e.datos; if (typeof d === 'string') { try { d = JSON.parse(d); } catch (x) { d = {}; } }
+      out[c].estados.push({ cuenta: nom[e.cuenta_ref] || e.cuenta_ref, tipo: e.tipo, fecha: e.fecha, intereses: d.intereses, comisiones: d.comisiones,
+        linea_credito: d.linea_credito, disponible: d.disponible, tea_pct: d.tea_pct, pago_minimo: d.pago_minimo, total_abonos: d.total_abonos, total_cargos: d.total_cargos }); });
+    return out;
+  }
+  // Movimientos guardados de una cuenta (para revisar), solo maestro
+  app.get('/api/gastos/estado-cuenta/movimientos', authAdmin, mGas, async (req, res) => {
+    try {
+      if (!(req.admin && req.admin.maestro)) return res.status(403).json({ error: 'Solo el administrador maestro' });
+      await tablasEstados();
+      const ref = String(req.query.cuenta_ref || '');
+      const [rows] = await portalPool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, monto, tipo, moneda, categoria, cuenta_ref FROM gas_estado_mov
+        WHERE ${ref ? 'cuenta_ref = ?' : '1 = 1'} ORDER BY fecha DESC, id DESC LIMIT 500`, ref ? [ref] : []);
+      res.json({ movimientos: rows.map(r => ({ ...r, monto: +r.monto })) });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   app.post('/api/gastos/estado-cuenta', authAdmin, mGas, async (req, res) => {
     try {
       if (!(req.admin && req.admin.maestro)) return res.status(403).json({ error: 'Solo el administrador maestro puede subir estados de cuenta' });
@@ -1561,8 +1639,15 @@ Si la tarjeta tiene deuda en soles y en dólares, usa la de soles en deuda_total
         titular: String(datos.titular || '').slice(0, 80), ultimos_digitos: String(datos.ultimos_digitos || '').replace(/\D/g, '').slice(-4),
         moneda: datos.moneda === 'USD' ? 'USD' : 'PEN', fecha: fecha(datos.fecha), saldo_final: num(datos.saldo_final), deuda_total: num(datos.deuda_total),
         pago_minimo: num(datos.pago_minimo), pago_total_mes: num(datos.pago_total_mes), fecha_pago: fecha(datos.fecha_pago), linea_credito: num(datos.linea_credito),
-        deuda_usd: num(datos.deuda_usd), pago_total_usd: num(datos.pago_total_usd) };
-      res.json({ ok: true, ia, datos: d, ...cuentaDelEstado(d, await listarCuentas(true)) });
+        deuda_usd: num(datos.deuda_usd), pago_total_usd: num(datos.pago_total_usd),
+        periodo_desde: fecha(datos.periodo_desde), saldo_inicial: num(datos.saldo_inicial), total_abonos: num(datos.total_abonos), total_cargos: num(datos.total_cargos),
+        disponible: num(datos.disponible), tea_pct: num(datos.tea_pct), intereses: num(datos.intereses), comisiones: num(datos.comisiones) };
+      const movs = (Array.isArray(datos.movimientos) ? datos.movimientos : []).slice(0, 2000).map(m => ({ fecha: fecha(m.fecha), descripcion: String(m.descripcion || '').slice(0, 200),
+        monto: num(Math.abs(+m.monto)), tipo: /abono|cr[eé]dito|ingreso/i.test(m.tipo || '') ? 'abono' : 'cargo', moneda: m.moneda === 'USD' ? 'USD' : d.moneda,
+        categoria: CATS_MOV.includes(m.categoria) ? m.categoria : 'otro' })).filter(m => m.fecha && m.monto > 0);
+      const match = cuentaDelEstado(d, await listarCuentas(true));
+      const estado_id = await guardarEstado(d, movs, match.sugerida, nombre, usuarioDe(req));
+      res.json({ ok: true, ia, datos: d, estado_id, movimientos: movs.length, resumen: resumirMovs(movs), ...match });
     } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
   });
 
@@ -1602,6 +1687,37 @@ Si la tarjeta tiene deuda en soles y en dólares, usa la de soles en deuda_total
     } catch (e) { out.error = e.message; }
     return out;
   }
+  // Inventario por marca y empresa, con lo vendido en 90 días y el margen de 12 meses
+  // (al costo del lote, con impuestos). La marca: texto antes del primer "-" del nombre.
+  const MARCA_P = `TRIM(CASE WHEN LOCATE('-', p.name) > 0 THEN SUBSTRING_INDEX(p.name, '-', 1) ELSE SUBSTRING_INDEX(TRIM(p.name), ' ', 1) END)`;
+  async function inventarioMarcas() {
+    const [stock] = await prodPool.query(`SELECT sb.company_id, ${MARCA_P} AS marca, SUM(sb.quantity * sb.cost_price) AS stock
+      FROM stock_batches sb JOIN product_variations pv ON pv.id = sb.product_variation_id JOIN products p ON p.id = pv.product_id
+      WHERE sb.quantity > 0 GROUP BY sb.company_id, marca`);
+    const [vend] = await prodPool.query(`SELECT s.company_id, ${MARCA_P} AS marca,
+        SUM(CASE WHEN s.created_at >= DATE_SUB(NOW(), INTERVAL 90 DAY) THEN si.quantity * sb.cost_price ELSE 0 END) AS costo90,
+        SUM(si.total - si.quantity * sb.cost_price) AS margen12
+      FROM sale_items si JOIN sales s ON s.id = si.sale_id JOIN stock_batches sb ON sb.id = si.stock_batch_id
+      JOIN product_variations pv ON pv.id = si.product_variation_id JOIN products p ON p.id = pv.product_id
+      WHERE s.deleted_at IS NULL AND s.status IN ${VV_SQL} AND s.created_at >= DATE_SUB(NOW(), INTERVAL 12 MONTH)
+      GROUP BY s.company_id, marca`);
+    const m = {};
+    const k = (c, mar) => { const key = c + '|' + String(mar || '').toUpperCase(); return m[key] = m[key] || { company_id: +c, marca: mar || '(sin marca)', stock: 0, costo90: 0, margen12: 0 }; };
+    stock.forEach(r => { k(r.company_id, r.marca).stock += +r.stock; });
+    vend.forEach(r => { const x = k(r.company_id, r.marca); x.costo90 += +r.costo90; x.margen12 += +r.margen12; });
+    return Object.values(m).map(x => ({ ...x, stock: r2(x.stock), costo90: r2(x.costo90), margen12: r2(x.margen12) }));
+  }
+  // Ventas con deuda (últimos 120 días), las más grandes primero
+  async function porCobrarLista() {
+    const [rows] = await prodPool.query(`SELECT s.id, s.company_id, DATE_FORMAT(s.created_at, '%Y-%m-%d') AS fecha,
+        COALESCE(NULLIF(TRIM(pa.business_name), ''), TRIM(CONCAT(COALESCE(pa.first_name, ''), ' ', COALESCE(pa.last_name, '')))) AS cliente,
+        GREATEST(s.total - COALESCE(p.pagado, 0), 0) AS deuda
+      FROM sales s LEFT JOIN (SELECT sale_id, SUM(amount) AS pagado FROM sale_payments WHERE voided_at IS NULL GROUP BY sale_id) p ON p.sale_id = s.id
+      LEFT JOIN parties pa ON pa.id = s.customer_id
+      WHERE s.deleted_at IS NULL AND s.status IN ${VV_SQL} AND s.created_at >= DATE_SUB(NOW(), INTERVAL 120 DAY) AND s.total - COALESCE(p.pagado, 0) > 0.5
+      ORDER BY deuda DESC LIMIT 150`);
+    return rows.map(r => ({ id: r.id, company_id: +r.company_id, fecha: r.fecha, cliente: r.cliente || '—', deuda: r2(r.deuda) }));
+  }
   // Ajustes del tablero (portal)
   const CFG_TABLERO = { dias_inventario: 90, utilidad_min_pct: 10, promo_max_pct: 5, crecimiento_meta_pct: 10,
     renta_tasa_pct: 10, renta_anual_ultima: null, meta_1: null, meta_2: null, deuda_max_x_utilidad: 1, cuota_max_pct: 35 };
@@ -1626,6 +1742,9 @@ Si la tarjeta tiene deuda en soles y en dólares, usa la de soles en deuda_total
   gastosMensuales.capacidad = capacidadDatos;
   gastosMensuales.inventario = inventarioValor;
   gastosMensuales.enCamino = mercaderiaEnCamino;
+  gastosMensuales.inventarioMarcas = inventarioMarcas;
+  gastosMensuales.porCobrarLista = porCobrarLista;
+  gastosMensuales.resumenBancos = resumenBancos;
   gastosMensuales.leerCfgTablero = leerCfgTablero;
   gastosMensuales.guardarCfgTablero = guardarCfgTablero;
   return { prepararTablas, gastosMensuales, _test: { resumir, filtros } };

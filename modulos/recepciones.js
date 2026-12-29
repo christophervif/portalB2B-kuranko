@@ -339,7 +339,10 @@ module.exports = function registrarRecepciones({
           if (i.sub && i.sub.length) return i.sub.some(x => !x.sku_confirmado); // subdividido: cada sub-SKU
           return !i.sku_confirmado;
         });
-        if (faltan.length) return res.status(400).json({ error: `Falta confirmar el SKU de ${faltan.length} ítem(s).` });
+        if (faltan.length) {
+          const cuales = faltan.slice(0, 3).map(i => '«' + s(i.desc || i.codigo || 'sin descripción').slice(0, 45) + '»').join(', ');
+          return res.status(400).json({ error: `Falta confirmar el SKU de ${faltan.length} ítem(s): ${cuales}${faltan.length > 3 ? '…' : ''}` });
+        }
       }
       const estado = confirmar ? 'validada' : 'borrador';
       const setVal = (confirmar && !yaConf) ? 1 : 0;   // 1ra confirmación → fija validado_en

@@ -525,8 +525,11 @@ module.exports = function registrarImportacion({
         if (Math.abs(x.cant - e.cant) > 1e-6) prob.push({ tipo: 'cantidad', texto: `Cantidad: Excel ${x.cant} · ERP ${e.cant}` });
         const cSin = x.cant ? x.valSin / x.cant : 0, cCon = x.cant ? x.valCon / x.cant : 0;
         const conCosto = e.cant - e.sinCosto;
-        if (e.sinCosto > 0) prob.push({ tipo: 'sin_costo', texto: `${e.sinCosto} unidad(es) sin costo en el ERP` });
-        if (conCosto > 0) {
+        // Producto SIN COSTO también en el Excel (bonificación, muestra, garantía…): costo 0 en la ERP es correcto.
+        const gratisXl = x.cant > 0 && !(x.valSin > 0) && !(x.valCon > 0);
+        if (e.sinCosto > 0 && !gratisXl) prob.push({ tipo: 'sin_costo', texto: `${e.sinCosto} de ${e.cant} unidad(es) con «Costo Unit. (con IGV)» vacío o en 0 en el ERP (Excel S/ ${r2(x.cant ? x.valCon / x.cant : 0)})` });
+        if (gratisXl && conCosto > 0 && e.val > 0) prob.push({ tipo: 'costo', texto: `Costo: en el Excel va sin costo (S/ 0) · ERP S/ ${r2(e.val / conCosto)}` });
+        if (conCosto > 0 && !gratisXl) {
           // ERP: cost_price = costo CON IGV («Costo real soles UNITARIO») y, si existe,
           // cost_price_without_refund = costo SIN IGV («Costo real sin impuesto deducible»).
           // Entradas antiguas (CSV) pueden tener en cost_price el costo SIN: también vale.
@@ -536,13 +539,13 @@ module.exports = function registrarImportacion({
           // Se confirman AMBOS por separado: sin IGV ↔ cost_price_without_refund, con IGV ↔ cost_price.
           if (cErpSin != null) {
             if (!tolCosto(cErpSin, cSin)) prob.push({ tipo: 'costo', texto: `Costo sin IGV: Excel S/ ${r2(cSin)} · ERP S/ ${r2(cErpSin)} (${pct(cErpSin, cSin)})` });
-          } else if (cb.has('cost_price_without_refund')) {
+          } else if (cb.has('cost_price_without_refund') && cSin > 0) {
             prob.push({ tipo: 'costo', texto: `Costo sin IGV: vacío en el ERP (Excel S/ ${r2(cSin)})` });
           }
           if (cCon && !tolCosto(cErp, cCon)) prob.push({ tipo: 'costo', texto: `Costo con IGV: Excel S/ ${r2(cCon)} · ERP S/ ${r2(cErp)} (${pct(cErp, cCon)})` });
         }
         // Precio EXW unitario (moneda de la factura)
-        if (cb.has('unit_price_foreign') && x.cant) {
+        if (cb.has('unit_price_foreign') && x.cant && !gratisXl) {
           const exX = x.valExw / x.cant, exE = e.cantExw ? e.valExw / e.cantExw : null;
           if (exE == null) prob.push({ tipo: 'exw', texto: `Precio EXW: vacío en el ERP (Excel ${r2(exX)})` });
           else if (!tolCosto(exE, exX)) prob.push({ tipo: 'exw', texto: `Precio EXW: Excel ${r2(exX)} · ERP ${r2(exE)}` });
@@ -575,7 +578,10 @@ module.exports = function registrarImportacion({
         const colProv = ['supplier_id', 'provider_id', 'party_id'].find(c => c in e0);
         if (cab.proveedor && colProv) {
           const t = await partyTxt(e0[colProv]);
-          if (!t.includes(String(cab.proveedor).toUpperCase())) dif(`Proveedor: Excel ${cab.proveedor} · ERP proveedor #${e0[colProv] || '—'}`);
+          // Se compara por el número del proveedor (PR0001…): la descripción que sigue puede cambiar
+          // en el sistema (p. ej. PR0001Lord → PR0001Ldgn) y sigue siendo el mismo proveedor.
+          const pc = String(cab.proveedor).toUpperCase(), num = (pc.match(/PR\d{4}/) || [pc])[0];
+          if (!t.includes(num)) dif(`Proveedor: Excel ${cab.proveedor} · ERP proveedor #${e0[colProv] || '—'}`);
         }
         if ((cab.destino || cab.almacen_nombre) && 'location_id' in e0) {
           const L = locEnt[e0.id] || {};
@@ -602,9 +608,10 @@ module.exports = function registrarImportacion({
         });
       } catch (e) { avisos.push('No se pudo revisar la cabecera: ' + e.message); }
       const totXl = Object.values(xl).reduce((a, x) => a + x.valSin, 0), totErp = Object.values(erp).reduce((a, e) => a + e.val, 0);
+      const totXlCon = Object.values(xl).reduce((a, x) => a + x.valCon, 0), totErpSin = Object.values(erp).reduce((a, e) => a + e.valSin, 0);
       res.json({ encontrada: true, por, entradas: entradas.map(e => ({ id: e.id, ref: e.ref || '', doc: e.doc || '', codigo: e.codigo || '' })),
         skus_excel: Object.keys(xl).length, skus_erp: Object.keys(erp).length, ok: okN, diferencias: difs, avisos,
-        total_excel: r2(totXl), total_erp: r2(totErp), almacen_en_erp: !!colLoc || Object.keys(locEnt).length > 0, version: 2 });
+        total_excel: r2(totXl), total_erp: r2(totErp), total_excel_sin: r2(totXl), total_excel_con: r2(totXlCon), total_erp_sin: r2(totErpSin), total_erp_con: r2(totErp), almacen_en_erp: !!colLoc || Object.keys(locEnt).length > 0, version: 2 });
     } catch (e) {
       console.error('[importacion] erp-verificar', e.message);
       res.status(500).json({ error: 'No se pudo revisar el ERP: ' + e.message });

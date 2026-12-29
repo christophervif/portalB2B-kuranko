@@ -2163,7 +2163,7 @@ async function verificarErp(id){
   const avisos=(d.avisos||[]).map(a=>`<div style="margin-top:4px">⚠ ${esc(a)}</div>`).join('');
   const filasHtml=d.diferencias.map(x=>`<tr><td class="sku">${esc(x.sku)}</td><td>${esc(descSistema(x.sku)||'')}</td><td>${esc(x.texto)}</td></tr>`).join('');
   box.innerHTML=`<div class="card">${tit}
-    <div class="hint" style="margin-top:2px">Entrada(s) del ERP: ${ent} (encontrada por ${esc(d.por)}) · Excel ${d.skus_excel} SKU · ERP ${d.skus_erp} SKU · Total costo Excel S/ ${n2(d.total_excel)} · ERP S/ ${n2(d.total_erp)}</div>
+    <div class="hint" style="margin-top:2px">Entrada(s) del ERP: ${ent} (encontrada por ${esc(d.por)}) · Excel ${d.skus_excel} SKU · ERP ${d.skus_erp} SKU · Total sin IGV: Excel S/ ${n2(d.total_excel_sin!=null?d.total_excel_sin:d.total_excel)} · ERP S/ ${n2(d.total_erp_sin)} · Total con IGV: Excel S/ ${n2(d.total_excel_con)} · ERP S/ ${n2(d.total_erp_con!=null?d.total_erp_con:d.total_erp)}</div>
     ${cab}${avisos}
     ${filasHtml?`<div class="tw" style="margin-top:8px"><table><thead><tr><th>SKU</th><th>Producto</th><th>Diferencia</th></tr></thead><tbody>${filasHtml}</tbody></table></div>`:''}
     ${d.almacen_en_erp?'':'<div class="hint" style="margin-top:6px">El ERP no guarda el almacén en el movimiento: no se comparó el almacén.</div>'}
@@ -2224,7 +2224,9 @@ function _erpMarcador(){(async()=>{
   const alm=norm(d.almacen&&d.almacen.nombre);
   set['data.location_id']=alm?pick('data.location_id',l=>l===alm):null;
   const prov=norm(d.proveedor).split(/[\s(]/)[0];
-  set['data.supplier_id']=prov?pick('data.supplier_id',l=>l.split(/\s+/).includes(prov)||l.includes(prov)):null;
+  // Por el número del proveedor (PR0001…): la descripción que le sigue puede haber cambiado.
+  const provNum=(prov.match(/PR\d{4}/)||[prov])[0];
+  set['data.supplier_id']=prov?(pick('data.supplier_id',l=>l.split(/\s+/).includes(prov)||l.includes(prov))||pick('data.supplier_id',l=>l.includes(provNum))):null;
   set['data.reference_number']=d.factura||null;
   set['data.importacion_ref']=d.codigo||null;
   set['data.document_type_id']=pick('data.document_type_id',l=>l==='OTROS'); // como el Excel «Ingreso» (tipo_documento 00 = Otros)

@@ -35,7 +35,13 @@ const { EMPRESAS_BI, nombreProdVar } = require('./comunes');
 
 const IGV_PCT = 18;
 const VENTAS_VALIDAS = ['paid', 'confirmed', 'pending_payment'];
-const TOPE_BOLETA_SIN_DOC = 700; // SUNAT: boletas desde S/ 700 exigen documento del cliente
+const TOPE_BOLETA_SIN_DOC = 700;
+// Nuevo RUS: tope de ventas del mes (categoría 2 = S/ 8,000). Se puede cambiar con FE_TOPE_NRUS.
+const TOPE_NRUS = Number(process.env.FE_TOPE_NRUS) || 8000;
+// Una boleta solo se anula por resumen diario (comunicación de baja) hasta 5 días después de emitida
+const DIAS_BAJA_BOLETA = Number(process.env.FE_DIAS_BAJA_BOLETA) || 5;
+// Estados de un comprobante dado de baja: ya no cuenta como facturado
+const ESTADOS_SIN_EFECTO = ['error', 'enviando', 'rechazado', 'anulado', 'anulando']; // SUNAT: boletas desde S/ 700 exigen documento del cliente
 // Tipo de cambio de referencia SOLO para el tope de S/ 700 en boletas en dólares
 // cuando la venta no trae tipo de cambio (Railway FE_TC_REFERENCIA).
 const TC_REFERENCIA = Number(process.env.FE_TC_REFERENCIA) || 3.8;
@@ -333,7 +339,7 @@ function calcularFacturado(venta, vouchersERP, compsPortal) {
     lista.push({ origen: delPortal ? 'portal' : 'erp', tipo: v.type, serie: v.serie, numero: v.number, total: Number(v.amount) || 0 });
   });
   (compsPortal || []).forEach(c => {
-    if (['error', 'enviando', 'rechazado'].includes(c.estado)) return;
+    if (ESTADOS_SIN_EFECTO.includes(c.estado)) return;
     // monto_venta = importe en la moneda de la venta (si el comprobante salió en otra moneda)
     const monto = Number(c.monto_venta != null ? c.monto_venta : c.total) || 0;
     if (c.tipo === 'nc') { facturado -= monto; lista.push({ origen: 'portal', tipo: 'nc', serie: c.serie, numero: c.numero, total: -monto }); return; }
@@ -484,7 +490,7 @@ function proveedorApisunat({ url, token, fetchImpl = fetch, timeoutMs = 60000 })
     const pdf = p.pdf || {};
     const enlacePdf = formato === 'TICKET' ? (pdf.ticket || pdf.a4) : (pdf.a4 || pdf.ticket);
     return {
-      estado: AS_ESTADO[String(p.estado || '').toUpperCase()] || 'pendiente_sunat',
+      estado: AS_ESTADO[String(p.estado || '').toUpperCase()] || 'pendiente_sunat', estado_prov: String(p.estado || '').toUpperCase(),
       sunat_desc: limpiar(d && d.message, 500),
       enlace: (formato === 'TICKET' ? pdf.a4 : pdf.ticket) || null,
       enlace_pdf: enlacePdf || null, enlace_xml: p.xml || null, enlace_cdr: p.cdr || null, raw: d
@@ -516,6 +522,18 @@ function proveedorApisunat({ url, token, fetchImpl = fetch, timeoutMs = 60000 })
       const { status, d } = await postJSON(fetchImpl, base + '/api/v3/status', auth, { documento: AS_DOC[tipo], serie, numero: Number(numero) }, timeoutMs);
       if (d && d.payload && d.payload.estado) return normalizar(d, formato);
       throw fallo(status, d, true);
+    },
+    // Anula boletas con el resumen diario (https://docs.apisunat.pe/facturacion/anular-comprobante/anular-boleta)
+    async anularBoleta(serie, numero) {
+      const body = { documento: 'resumen_diario', documentos_afectados: [{ accion_resumen: 'anular', documento: 'boleta', serie, numero: String(numero) }] };
+      const { status, d } = await postJSON(fetchImpl, base + '/api/v3/daily-summary', auth, body, timeoutMs);
+      const p = (d && d.payload) || {};
+      if (p.estado) {
+        const e = String(p.estado).toUpperCase();
+        return { baja: e === 'ACEPTADO' ? 'aceptada' : e === 'RECHAZADO' ? 'rechazada' : 'pendiente', estado_prov: e,
+          mensaje: limpiar(d.message, 500), enlace_xml: p.xml || null, enlace_cdr: p.cdr || null, raw: d };
+      }
+      throw fallo(status, d, false);
     }
   };
 }
@@ -751,7 +769,14 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
                        `ALTER TABLE fe_comprobantes ADD COLUMN monto_venta DECIMAL(12,2) NULL`,
                        `ALTER TABLE fe_comprobantes ADD COLUMN es_anticipo TINYINT NOT NULL DEFAULT 0`,
                        `ALTER TABLE fe_comprobantes ADD COLUMN aplicado_en INT NULL`,
-                       `ALTER TABLE fe_comprobantes ADD COLUMN transfer_id BIGINT NULL`])
+                       `ALTER TABLE fe_comprobantes ADD COLUMN transfer_id BIGINT NULL`,
+                       // Anulación de boletas por resumen diario (comunicación de baja)
+                       `ALTER TABLE fe_comprobantes ADD COLUMN baja_estado VARCHAR(12) NULL`,
+                       `ALTER TABLE fe_comprobantes ADD COLUMN baja_motivo VARCHAR(250) NULL`,
+                       `ALTER TABLE fe_comprobantes ADD COLUMN baja_por VARCHAR(100) NULL`,
+                       `ALTER TABLE fe_comprobantes ADD COLUMN baja_en DATETIME NULL`,
+                       `ALTER TABLE fe_comprobantes ADD COLUMN baja_cdr VARCHAR(300) NULL`,
+                       `ALTER TABLE fe_comprobantes ADD COLUMN baja_resp MEDIUMTEXT NULL`])
       try { await portalPool.query(sql); } catch (e) { /* ya existe */ }
     await portalPool.query(`CREATE TABLE IF NOT EXISTS fe_comprobante_items (
       comprobante_id INT NOT NULL, sale_item_id BIGINT NOT NULL, cantidad DECIMAL(14,4) NOT NULL, total DECIMAL(12,2),
@@ -877,7 +902,7 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
     const vouchers = await enBloques(`SELECT sale_id, type, serie, number, emission_date, amount FROM sale_vouchers WHERE sale_id IN (?)`, ids);
     const [comps] = await portalPool.query(`SELECT id, sale_id, tipo, serie, numero, total, monto_venta, moneda, estado, es_anticipo, aplicado_en, anulado_por_nc
       FROM fe_comprobantes WHERE sale_id IN (?) AND tipo <> 'guia'`, [ids]);
-    const compIds = comps.filter(c => !['error', 'enviando', 'rechazado'].includes(c.estado)).map(c => c.id);
+    const compIds = comps.filter(c => !ESTADOS_SIN_EFECTO.includes(c.estado)).map(c => c.id);
     const [citems] = compIds.length ? await portalPool.query(`
       SELECT ci.sale_item_id, ci.cantidad, c.tipo FROM fe_comprobante_items ci JOIN fe_comprobantes c ON c.id = ci.comprobante_id
       WHERE ci.comprobante_id IN (?)`, [compIds]) : [[]];
@@ -973,23 +998,49 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
       WHERE c.sale_id = ? AND c.id <> ? AND c.tipo IN ('factura','boleta') AND nc.estado IN ('aceptado','pendiente_sunat')`, [comp.sale_id, comp.id || 0]);
     let monto = 0;
     for (const a of anul) {
+      monto += await quitarVoucherERP(comp.sale_id, a, `retirado: ${numDoc(a.serie, a.numero)} anulado con NC ${numDoc(a.nc_serie, a.nc_numero)}; lo reemplaza ${numDoc(comp.serie, comp.numero)}`, usuario);
+      await portalPool.query(`UPDATE fe_comprobantes SET erp_estado='retirado', erp_error=?, erp_en=NOW() WHERE id=?`,
+        [`Quitado del sistema (anulado con NC ${numDoc(a.nc_serie, a.nc_numero)}); lo reemplaza ${numDoc(comp.serie, comp.numero)}`, a.id]);
+    }
+    return r2(monto);
+  }
+  // Borra de sale_vouchers el comprobante `a` (serie/número) de la venta, dejando la fila en el log
+  // para poder restaurarla. Devuelve el monto quitado (0 si no estaba anotado).
+  async function quitarVoucherERP(saleId, a, texto, usuario) {
+    let monto = 0;
+    {
       const [rows] = await erpWritePool.query(`SELECT *, DATE_FORMAT(emission_date, '%Y-%m-%d') AS _ed, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS _ca,
         DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s') AS _ua FROM sale_vouchers WHERE sale_id = ? AND UPPER(TRIM(serie)) = ? AND CAST(number AS UNSIGNED) = ?`,
-        [comp.sale_id, String(a.serie).toUpperCase(), a.numero]);
+        [saleId, String(a.serie).toUpperCase(), a.numero]);
       for (const r of rows) {
         const { _ed, _ca, _ua, ...fila } = r;
         Object.assign(fila, { emission_date: _ed, created_at: _ca, updated_at: _ua });
         const [d] = await erpWritePool.query(`DELETE FROM sale_vouchers WHERE id = ?`, [r.id]);
         if (!d.affectedRows) continue;
         monto += Number(r.amount) || 0;
-        await logERP({ tabla: 'sale_vouchers', registro_id: r.id, accion: 'delete', antes: JSON.stringify(fila),
-          despues: `retirado: ${numDoc(a.serie, a.numero)} anulado con NC ${numDoc(a.nc_serie, a.nc_numero)}; lo reemplaza ${numDoc(comp.serie, comp.numero)}`,
-          comprobante_id: a.id, usuario });
+        await logERP({ tabla: 'sale_vouchers', registro_id: r.id, accion: 'delete', antes: JSON.stringify(fila), despues: texto, comprobante_id: a.id, usuario });
       }
-      await portalPool.query(`UPDATE fe_comprobantes SET erp_estado='retirado', erp_error=?, erp_en=NOW() WHERE id=?`,
-        [`Quitado del sistema (anulado con NC ${numDoc(a.nc_serie, a.nc_numero)}); lo reemplaza ${numDoc(comp.serie, comp.numero)}`, a.id]);
     }
     return r2(monto);
+  }
+
+  // ── Nuevo RUS: boletas del mes (en soles) para no pasar el tope de la categoría ──
+  async function acumuladoMesNRUS(companyId, fecha) {
+    const ini = String(fecha).slice(0, 7) + '-01';
+    const [[r]] = await portalPool.query(`SELECT COALESCE(SUM(IF(tipo='nc',-1,1) * total * IF(moneda='USD', COALESCE(tipo_cambio, ?), 1)),0) t
+      FROM fe_comprobantes WHERE company_id = ? AND tipo IN ('boleta','nc') AND estado IN ('aceptado','pendiente_sunat','incierto')
+        AND fecha_emision >= ? AND fecha_emision < DATE_ADD(?, INTERVAL 1 MONTH)`, [TC_REFERENCIA, companyId, ini, ini]);
+    return r2(Number(r.t) || 0);
+  }
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  // Error si la boleta haría pasar el tope del mes; null si entra. doc = comprobante armado.
+  async function revisarTopeNRUS(companyId, cfg, doc) {
+    if (!cfg || cfg.afectacion !== 'nrus' || doc.tipo !== 'boleta') return null;
+    const fecha = doc.fecha || hoyLima();
+    const acum = await acumuladoMesNRUS(companyId, fecha);
+    const monto = r2(doc.totales.total * (doc.moneda === 'USD' ? (Number(doc.tipo_cambio) || TC_REFERENCIA) : 1));
+    if (acum + monto <= TOPE_NRUS + 0.009) return null;
+    return `Nuevo RUS: en ${MESES[Number(fecha.slice(5, 7)) - 1]} ${empresas[companyId] || 'esta empresa'} ya tiene S/ ${acum.toFixed(2)} en boletas y con esta (S/ ${monto.toFixed(2)}) pasaría el tope de S/ ${TOPE_NRUS.toFixed(2)} del mes. Revisa si la venta es de otra empresa (por ejemplo, Diseños Corporativos).`;
   }
 
   async function logERP(x) {
@@ -1202,6 +1253,7 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
       for (let intento = 0; intento < 5; intento++) {
         const armado = tipo === 'guia' ? armarGuia({ ...datos, serie, numero }) : armarComprobante({ ...datos, tipo, serie, numero }, cfg);
         if (armado.errores.length) { const e = new Error(armado.errores.join(' · ')); e.validacion = true; throw e; }
+        if (intento === 0) { const tope = await revisarTopeNRUS(companyId, cfg, armado.doc); if (tope) throw Object.assign(new Error(tope), { validacion: true }); }
         const [ins] = await conn.query(`INSERT INTO fe_comprobantes
           (company_id, tipo, serie, numero, sale_id, sale_code, fecha_emision, cliente_tipo_doc, cliente_doc, cliente_nombre, cliente_email, cliente_telefono,
            total, total_igv, credito, estado, ref_id, ref_tipo, ref_serie, ref_numero, nc_motivo, payload, emitido_por, moneda, moneda_erp,
@@ -1463,7 +1515,9 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
       if (!v) return res.status(404).json({ error: 'Venta no encontrada' });
       const cfgs = await leerConfig();
       const saldo = r2(v.total - v.pagado);
-      res.json({ ...v, tipo_sugerido: (v.anticipos[0] && v.anticipos[0].tipo) || sugerirTipo(v.cliente, cfgs[v.company_id]), cfg: cfgs[v.company_id] || null,
+      const nrus = cfgs[v.company_id] && cfgs[v.company_id].afectacion === 'nrus'
+        ? { acumulado: await acumuladoMesNRUS(v.company_id, hoyLima()), tope: TOPE_NRUS } : null;
+      res.json({ ...v, nrus_mes: nrus, tipo_sugerido: (v.anticipos[0] && v.anticipos[0].tipo) || sugerirTipo(v.cliente, cfgs[v.company_id]), cfg: cfgs[v.company_id] || null,
         hoy: hoyLima(), fecha_min: sumarDias(hoyLima(), -2), saldo_por_cobrar: saldo, credito_sugerido: saldo > 0.009 ? { fecha_pago: sumarDias(hoyLima(), 30), importe: saldo } : null });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -1530,8 +1584,10 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
   app.post('/api/fe/previsualizar', authAdmin, mFe, async (req, res) => {
     try {
       const cfgs = await leerConfig();
-      const { cfg, tipo, datos } = await prepararDesdeVenta(req.body || {}, cfgs);
+      const { venta, cfg, tipo, datos } = await prepararDesdeVenta(req.body || {}, cfgs);
       const a = armarComprobante({ ...datos, tipo, serie: seriePara(cfg, tipo), numero: 0 }, cfg);
+      const tope = await revisarTopeNRUS(venta.company_id, cfg, a.doc);
+      if (tope) a.errores.push(tope);
       res.json({ tipo, serie: seriePara(cfg, tipo), total: a.total, total_igv: a.total_igv, total_items: a.total_items, total_anticipos: a.total_anticipos,
         anticipos: a.doc.anticipos, moneda: a.doc.moneda, errores: a.errores, avisos: a.avisos, cliente: a.doc.cliente });
     } catch (e) { res.status(e.validacion ? 400 : 500).json({ error: e.message }); }
@@ -1945,16 +2001,17 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
     try {
       await listo();
       const dias = Math.min(730, Math.max(1, Number(req.query.dias) || 90));
-      const cond = [`c.tipo IN ('factura','boleta')`, `c.estado IN ('aceptado','pendiente_sunat')`, `c.fecha_emision >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`], params = [dias];
+      const cond = [`c.tipo IN ('factura','boleta')`, `c.estado IN ('aceptado','pendiente_sunat','anulado','anulando')`, `c.fecha_emision >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`], params = [dias];
       if (req.query.empresa) { cond.push('c.company_id = ?'); params.push(Number(req.query.empresa)); }
       if (req.query.q) {
         const t = '%' + String(req.query.q).trim() + '%', n = normDoc(req.query.q);
         cond.push(`(c.sale_code LIKE ? OR c.cliente_nombre LIKE ? OR c.cliente_doc LIKE ? OR CONCAT(c.serie,'-',c.numero) = ?)`); params.push(t, t, t, n);
       }
       const [comps] = await portalPool.query(`SELECT c.id, c.company_id, c.tipo, c.serie, c.numero, c.sale_id, c.sale_code, c.fecha_emision, c.cliente_doc, c.cliente_nombre,
-          c.total, c.moneda, c.es_anticipo, c.aplicado_en, c.anulado_por_nc
+          c.total, c.moneda, c.es_anticipo, c.aplicado_en, c.anulado_por_nc, c.estado, c.baja_estado
         FROM fe_comprobantes c WHERE ${cond.join(' AND ')} ORDER BY c.fecha_emision DESC, c.id DESC LIMIT 200`, params);
       if (!comps.length) return res.json({ comprobantes: [] });
+      const cfgsNC = await leerConfig();
       const [ncs] = await portalPool.query(`SELECT id, ref_id, serie, numero, total, nc_motivo FROM fe_comprobantes WHERE tipo='nc' AND ref_id IN (?) AND estado IN ('aceptado','pendiente_sunat')`, [comps.map(c => c.id)]);
       const ventaIds = [...new Set(comps.map(c => c.sale_id).filter(Boolean))];
       const [ventas] = ventaIds.length ? await prodPool.query(`SELECT id, status, cancellation_document FROM sales WHERE id IN (?)`, [ventaIds]) : [[]];
@@ -1962,8 +2019,10 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
         const v = ventas.find(x => x.id === c.sale_id);
         const notas = ncs.filter(n => n.ref_id === c.id).map(n => ({ id: n.id, numero_txt: numDoc(n.serie, n.numero), total: Number(n.total), motivo: n.nc_motivo,
           anotada: !!(v && v.cancellation_document && mencionaDoc(v.cancellation_document, n.serie, n.numero)) }));
+        const baja = puedeAnularBoleta(c, notas);
         return { ...c, empresa: empresas[c.company_id] || '', numero_txt: numDoc(c.serie, c.numero), fecha_emision: isoFecha(c.fecha_emision), total: Number(c.total),
-          venta_estado: v ? v.status : null, notas_credito: notas };
+          venta_estado: v ? v.status : null, notas_credito: notas, nrus: !!(cfgsNC[c.company_id] && cfgsNC[c.company_id].afectacion === 'nrus'),
+          puede_anular: baja.ok, anular_hasta: baja.hasta, anular_motivo: baja.motivo };
       }) });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -2021,7 +2080,7 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
       if (q.q) { const t = '%' + String(q.q).trim() + '%'; cond.push(`(cliente_nombre LIKE ? OR cliente_doc LIKE ? OR sale_code LIKE ? OR CONCAT(serie,'-',numero) LIKE ?)`); params.push(t, t, t, t); }
       const [rows] = await portalPool.query(`SELECT id, company_id, tipo, serie, numero, sale_id, sale_code, fecha_emision, cliente_tipo_doc, cliente_doc, cliente_nombre, moneda, monto_venta, tipo_cambio, es_anticipo, aplicado_en, transfer_id,
         cliente_email, cliente_telefono, total, total_igv, credito, estado, sunat_desc, enlace, enlace_pdf, enlace_xml, enlace_cdr, ref_id, ref_tipo, ref_serie, ref_numero,
-        nc_motivo, anulado_por_nc, erp_estado, erp_error, erp_por, email_enviado, emitido_por, creado
+        nc_motivo, anulado_por_nc, baja_estado, baja_motivo, baja_por, erp_estado, erp_error, erp_por, email_enviado, emitido_por, creado
         FROM fe_comprobantes WHERE ${cond.join(' AND ')} AND estado <> 'enviando' ORDER BY creado DESC LIMIT 1000`, params);
       let lista = rows.map(r => ({ ...r, empresa: empresas[r.company_id] || '' }));
       // Saldo por cobrar de la venta y vencimiento (para comprobantes al crédito)
@@ -2080,6 +2139,15 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
       const prov = proveedor(c.company_id);
       if (!prov) return res.status(400).json({ error: `Falta conectar ${nombreProv(c.company_id)} para esta empresa` });
       let est;
+      if (c.estado === 'anulando') {
+        // Baja en proceso: la boleta pasa a ANULADO cuando SUNAT procesa el resumen diario
+        est = await prov.consultar(c.tipo, c.serie, c.numero, JSON.parse(c.payload || '{}').formato_pdf);
+        if (est.estado_prov === 'ANULADO') {
+          await portalPool.query(`UPDATE fe_comprobantes SET estado='anulado', baja_estado='aceptada', actualizado=NOW() WHERE id=?`, [c.id]);
+          return res.json({ ok: true, estado: 'anulado', mensaje: 'SUNAT confirmó la baja: la boleta está anulada' });
+        }
+        return res.json({ ok: true, estado: 'anulando', mensaje: `SUNAT aún no confirma la baja (la boleta figura ${est.estado_prov || 'sin cambios'}); vuelve a consultar más tarde` });
+      }
       try { est = await prov.consultar(c.tipo, c.serie, c.numero, JSON.parse(c.payload || '{}').formato_pdf); }
       catch (e) {
         if (c.estado === 'incierto' && e.noExiste) return res.json({ ok: true, estado: 'incierto', mensaje: `${prov.nombre} no tiene este comprobante: usa "Reintentar" para enviarlo con el mismo número` });
@@ -2151,6 +2219,59 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
 
+  // ¿Se puede anular la boleta por resumen diario? (aceptada, sin NC y dentro del plazo)
+  function puedeAnularBoleta(c, notas) {
+    const hasta = sumarDias(isoFecha(c.fecha_emision), DIAS_BAJA_BOLETA);
+    const no = motivo => ({ ok: false, hasta, motivo });
+    if (c.tipo !== 'boleta') return no('Solo las boletas se anulan por resumen diario');
+    if (c.baja_estado || ['anulado', 'anulando'].includes(c.estado)) return no('Ya se pidió la baja');
+    if (c.estado !== 'aceptado') return no('La boleta aún no está aceptada por SUNAT: usa "Consultar"');
+    if (c.anulado_por_nc || (notas && notas.length)) return no('La boleta ya tiene nota de crédito');
+    if (c.es_anticipo && c.aplicado_en) return no('El anticipo ya se descontó en el comprobante final');
+    if (hoyLima() > hasta) return no(`Pasó el plazo: la baja por resumen diario se puede hasta el ${hasta.split('-').reverse().join('/')}`);
+    return { ok: true, hasta, motivo: '' };
+  }
+
+  // Anular (dar de baja) una boleta con el resumen diario de APISUNAT
+  //  body: { motivo } (texto para el registro interno; SUNAT no lo pide)
+  app.post('/api/fe/:id/anular', authAdmin, mFe, async (req, res) => {
+    try {
+      const c = await leerComp(req.params.id);
+      if (!c) return res.status(404).json({ error: 'No existe' });
+      const motivo = limpiar(req.body && req.body.motivo, 250);
+      if (motivo.length < 5) return res.status(400).json({ error: 'Escribe el motivo de la anulación (por ejemplo: "se emitió con la empresa equivocada")' });
+      const [notas] = await portalPool.query(`SELECT id FROM fe_comprobantes WHERE tipo='nc' AND ref_id = ? AND estado IN ('aceptado','pendiente_sunat','incierto')`, [c.id]);
+      const ok = puedeAnularBoleta(c, notas);
+      if (!ok.ok) return res.status(400).json({ error: ok.motivo });
+      const prov = proveedor(c.company_id);
+      if (!prov) return res.status(400).json({ error: `Falta conectar ${nombreProv(c.company_id)} para esta empresa` });
+      if (!prov.anularBoleta) return res.status(400).json({ error: `Con ${prov.nombre} la baja se hace desde su panel` });
+      let r;
+      try { r = await prov.anularBoleta(c.serie, c.numero); }
+      catch (e) { return res.status(e.validacion || e.config ? 400 : 502).json({ error: 'SUNAT/APISUNAT no aceptó la baja: ' + e.message }); }
+      if (r.baja === 'rechazada') {
+        await portalPool.query(`UPDATE fe_comprobantes SET baja_resp=? WHERE id=?`, [JSON.stringify(r.raw).slice(0, 60000), c.id]);
+        return res.status(400).json({ error: 'SUNAT rechazó la baja' + (r.mensaje ? ': ' + r.mensaje : '') });
+      }
+      const usuario = quien(req);
+      const estado = r.baja === 'aceptada' ? 'anulado' : 'anulando';
+      await portalPool.query(`UPDATE fe_comprobantes SET estado=?, baja_estado=?, baja_motivo=?, baja_por=?, baja_en=NOW(), baja_cdr=?, baja_resp=?, actualizado=NOW() WHERE id=?`,
+        [estado, r.baja, motivo, usuario, r.enlace_cdr, JSON.stringify(r.raw).slice(0, 60000), c.id]);
+      // En el sistema (ERP) la boleta deja de existir: se quita de los comprobantes de la venta
+      let erp = 'no estaba anotada en el sistema';
+      if (c.sale_id && erpWritePool) {
+        try {
+          const quitado = await quitarVoucherERP(c.sale_id, c, `retirado: ${numDoc(c.serie, c.numero)} anulada por resumen diario (${motivo})`, usuario);
+          await portalPool.query(`UPDATE fe_comprobantes SET erp_estado=?, erp_error=?, erp_en=NOW() WHERE id=?`,
+            quitado > 0 ? ['retirado', `Quitado del sistema: boleta anulada por resumen diario`, c.id] : ['no_aplica', null, c.id]);
+          if (quitado > 0) erp = 'se quitó de los comprobantes de la venta en el sistema';
+        } catch (e) { erp = 'no se pudo quitar del sistema: ' + e.message; }
+      } else if (c.sale_id) erp = 'quítala a mano de los comprobantes de la venta en el sistema';
+      res.json({ ok: true, estado, baja: r.baja, mensaje: r.mensaje, erp,
+        aviso: r.baja === 'pendiente' ? 'SUNAT aún procesa el resumen diario: usa "Consultar baja" en unos minutos' : null });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   // Nota de crédito sobre un comprobante emitido desde el portal
   //  body: { motivo, items?: [{indice, cantidad, precio?}], descripcion? (motivo 9), monto? (motivo 9) }
   app.post('/api/fe/:id/nota-credito', authAdmin, mFe, async (req, res) => {
@@ -2164,6 +2285,9 @@ module.exports = function ({ app, authAdmin, requiereModulo, prodPool, portalPoo
       if (c.es_anticipo && c.aplicado_en) return res.status(400).json({ error: 'Este anticipo ya se descontó en el comprobante final: haz la nota de crédito sobre el comprobante final' });
       const cfgs = await leerConfig();
       const cfg = cfgs[c.company_id];
+      // Nuevo RUS: SUNAT rechaza sus notas de crédito (solo emite boletas). La boleta se anula por resumen diario.
+      if (cfg && (cfg.afectacion === 'nrus' || cfg.solo_boletas))
+        return res.status(400).json({ error: `${empresas[c.company_id] || 'Esta empresa'} es Nuevo RUS: SUNAT no le acepta notas de crédito. Usa "Anular boleta" (resumen diario), que se puede hasta ${DIAS_BAJA_BOLETA} días después de emitida.` });
       const motivo = Number(req.body && req.body.motivo);
       if (!MOTIVOS_NC[motivo]) return res.status(400).json({ error: 'Elige el motivo' });
       const orig = JSON.parse(c.payload || '{}');

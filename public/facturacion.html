@@ -219,7 +219,7 @@ a.lnk:hover{text-decoration:underline}
         <button class="btn" onclick="cargarNCBuscar()">Buscar</button>
       </div>
       <div class="tabla-wrap"><table>
-        <thead><tr><th>Comprobante</th><th>Fecha</th><th>Cliente</th><th>Venta</th><th class="n">Total</th><th>Nota de crédito</th></tr></thead>
+        <thead><tr><th>Comprobante</th><th>Fecha</th><th>Cliente</th><th>Venta</th><th class="n">Total</th><th>Nota de crédito / anulación</th></tr></thead>
         <tbody id="a-body"><tr><td colspan="6" class="vacio">—</td></tr></tbody></table></div>
     </div>
     <div class="card">
@@ -460,7 +460,8 @@ const numTxt = (serie, numero) => `${serie}-${String(numero).padStart((ESTADO &&
 const NOMBRE_TIPO = { factura: 'Factura', boleta: 'Boleta', nc: 'Nota de crédito', guia: 'Guía de remisión' };
 const ESTADO_SUNAT = {
   aceptado: ['c-ok', 'Aceptado'], pendiente_sunat: ['c-w', 'Pendiente SUNAT'], rechazado: ['c-r', 'Rechazado'],
-  incierto: ['c-r', 'Sin respuesta'], error: ['c-r', 'Error']
+  incierto: ['c-r', 'Sin respuesta'], error: ['c-r', 'Error'],
+  anulado: ['c-g', 'Anulada (baja)'], anulando: ['c-w', 'Baja en proceso']
 };
 
 let ESTADO = null;
@@ -557,7 +558,8 @@ async function abrirEmitir(id) {
   try { ME = await api('/api/fe/venta/' + id); } catch (e) { return showToast(e.message, true); }
   $('me-titulo').textContent = 'Venta ' + ME.code;
   $('me-sub').textContent = `${ME.empresa} · ${ME.moneda === 'USD' ? 'Venta en DÓLARES' + (ME.tipo_cambio ? ' (TC ' + ME.tipo_cambio + ')' : '') + ' · ' : ''}Total ${S(ME.total, ME.moneda)} · Pendiente de comprobante ${S(ME.pendiente, ME.moneda)}`;
-  $('me-previos').innerHTML = ME.comprobantes.length ? `<div class="aviso">Ya tiene comprobante(s): ${ME.comprobantes.map(c => `${esc(c.serie)}-${esc(c.numero)} (${S(c.total, ME.moneda)}${c.anticipo ? ', anticipo' : ''}${c.origen === 'erp' ? ', hecho fuera del portal' : ''})`).join(', ')}.${ME.externo > 0 ? ' Marca solo los ítems que faltan.' : ''}</div>` : '';
+  const nm = ME.nrus_mes, nmTxt = nm ? `<div class="aviso ${nm.acumulado + ME.pendiente > nm.tope ? 'r' : ''}">Nuevo RUS · boletas de este mes: <b>${S(nm.acumulado)}</b> de ${S(nm.tope)} (quedan ${S(Math.max(0, nm.tope - nm.acumulado))}).${nm.acumulado + ME.pendiente > nm.tope ? ' Esta venta pasa el tope: revisa si es de Diseños Corporativos.' : ''}</div>` : '';
+  $('me-previos').innerHTML = nmTxt + (ME.comprobantes.length ? `<div class="aviso">Ya tiene comprobante(s): ${ME.comprobantes.map(c => `${esc(c.serie)}-${esc(c.numero)} (${S(c.total, ME.moneda)}${c.anticipo ? ', anticipo' : ''}${c.origen === 'erp' ? ', hecho fuera del portal' : ''})`).join(', ')}.${ME.externo > 0 ? ' Marca solo los ítems que faltan.' : ''}</div>` : '');
   const c = ME.cliente;
   $('me-doc').value = c.doc || ''; $('me-tdoc').value = c.tipo_doc || (c.doc ? (tipoProbable(c.doc) || '1') : '-');
   $('me-doc-fuente').textContent = ['4', '7'].includes(c.tipo_doc) ? `${c.tipo_doc === '4' ? 'Carné de extranjería' : 'Pasaporte'} ${c.tipo_doc_fuente === 'sistema' ? 'según la ficha del sistema' : 'por el número (revísalo)'}` : '';
@@ -870,11 +872,12 @@ function pintarEM(EM, body) {
     const [cl, tx] = ESTADO_SUNAT[c.estado] || ['c-g', c.estado];
     const erp = (c.tipo === 'guia' && !c.transfer_id) || c.erp_estado === 'no_aplica' || !c.erp_estado ? '<span class="sub">—</span>' :
       c.erp_estado === 'registrado' ? `<span class="chip c-ok">Registrado</span>${c.erp_por === 'ya estaba en el sistema' ? '<div class="sub">ya estaba anotado</div>' : ''}` :
-      c.tipo === 'nc' && c.erp_estado === 'pendiente' ? `<span class="chip c-w" title="${esc(c.erp_error || '')}">Espera anulación</span>` :
+      c.tipo === 'nc' && c.erp_estado === 'pendiente' && ['aceptado', 'pendiente_sunat'].includes(c.estado) ? `<span class="chip c-w" title="${esc(c.erp_error || '')}">Espera anulación</span>` :
       c.erp_estado === 'error' ? `<span class="chip c-r" title="${esc(c.erp_error)}">Error</span>` :
       c.erp_estado === 'retirado' ? `<span class="chip c-g" title="${esc(c.erp_error || '')}">Quitado del sistema</span>` :
       ['aceptado', 'pendiente_sunat'].includes(c.estado) ? '<span class="chip c-w">Por anotar</span>' : '<span class="sub">—</span>';
     const acc = [];
+    if (c.estado === 'anulando') acc.push(`<button class="btn btn-sec btn-sm" onclick="consultar(${c.id})">Consultar baja</button>`);
     if (c.enlace_pdf) acc.push(`<a class="lnk" target="_blank" href="${esc(c.enlace_pdf)}">PDF</a>`);
     if (c.enlace_xml) acc.push(`<a class="lnk" target="_blank" href="${esc(c.enlace_xml)}">XML</a>`);
     const wa = linkWhatsApp(c, c.cliente_telefono);
@@ -890,7 +893,8 @@ function pintarEM(EM, body) {
     if (ESTADO && ESTADO.maestro && ESTADO.erp_automatico && c.erp_estado === 'registrado' && !String(c.erp_por || '').includes('(a mano)'))
       acc.push(`<button class="btn btn-sec btn-sm" title="Quita del sistema lo que el portal escribió" onclick="deshacerERP(${c.id})">↩ Deshacer en sistema</button>`);
     // La nota de crédito se emite desde "Notas de crédito" (ventas anuladas) y la guía desde "Guías de remisión"
-    const ref = c.tipo === 'nc' ? `<div class="sub">Modifica ${esc(numTxt(c.ref_serie, c.ref_numero))}</div>` : c.anulado_por_nc ? '<div class="sub" style="color:var(--fg-r)">Anulado con nota de crédito</div>' : '';
+    const ref = c.tipo === 'nc' ? `<div class="sub">Modifica ${esc(numTxt(c.ref_serie, c.ref_numero))}</div>` : c.anulado_por_nc ? '<div class="sub" style="color:var(--fg-r)">Anulado con nota de crédito</div>'
+      : c.baja_estado ? `<div class="sub" style="color:var(--fg-r)">Dada de baja por resumen diario${c.baja_motivo ? ': ' + esc(c.baja_motivo) : ''}</div>` : '';
     const chk = !conSel ? '' : `<td>${porRegistrar(c) ? `<input type="checkbox" data-id="${c.id}" ${SEL_ERP.has(c.id) ? 'checked' : ''} onchange="selERP(${c.id}, this.checked)">` : ''}</td>`;
     return `<tr>${chk}
       <td><div class="nom mono">${esc(numTxt(c.serie, c.numero))}</div><div class="sub">${NOMBRE_TIPO[c.tipo]}${c.es_anticipo ? ' de anticipo' + (c.aplicado_en ? ' (ya descontado)' : ' (por descontar)') : ''} · ${esc(c.empresa)}</div>${ref}</td>
@@ -1012,6 +1016,16 @@ function totalNC() {
   $('nc-total').innerHTML = `<span>Total nota de crédito <b>${S(t, NC.moneda)}</b></span>`;
   $('nc-btn').disabled = !(t > 0) || t > NC.disponible + 0.001;
 }
+async function anularBoleta(id, num, hasta) {
+  const motivo = prompt(`Anular ${num} con el resumen diario de SUNAT (comunicación de baja).\n\nLa boleta queda sin efecto y se quita de la venta en el sistema. Se puede hasta el ${hasta} y no se puede deshacer.\n\nMotivo (para el registro interno):`, 'Se emitió con la empresa equivocada');
+  if (motivo == null) return;
+  if (!confirm(`¿Confirmas anular ${num}? Se envía a SUNAT y no se puede deshacer.`)) return;
+  try {
+    const r = await api(`/api/fe/${id}/anular`, 'POST', { motivo });
+    showToast(`${num}: ${r.estado === 'anulado' ? 'anulada' : 'baja enviada, SUNAT la está procesando'} · ${r.erp}`);
+    cargarNCBuscar(); if (typeof cargarEM === 'function') cargarEM(); refrescarEstado();
+  } catch (e) { showToast(e.message, true); }
+}
 async function emitirNC() {
   const m = Number($('nc-motivo').value);
   const b = { motivo: m };
@@ -1108,14 +1122,18 @@ async function cargarNCBuscar() {
     const [vc, vt] = ESTADO_VENTA[c.venta_estado] || ['c-g', c.venta_estado || ''];
     const nc = c.notas_credito.map(n => `<div><span class="chip c-ok">${esc(n.numero_txt)}</span> <span class="sub">${S(n.total, c.moneda)}</span>${
       n.motivo === 1 || n.motivo === 6 ? (c.venta_estado === 'cancelled' ? '' : ` <span class="sub" style="color:var(--fg-w)">→ anula la venta y anota ${esc(n.numero_txt)}</span>`) : ''}</div>`).join('');
-    const puede = !c.anulado_por_nc && !(c.es_anticipo && c.aplicado_en);
+    const puede = !c.nrus && !c.anulado_por_nc && !(c.es_anticipo && c.aplicado_en) && ['aceptado', 'pendiente_sunat'].includes(c.estado);
+    const fin = d => String(d || '').split('-').reverse().join('/');
+    const baja = c.estado === 'anulado' ? '<span class="chip c-g">Anulada (baja)</span>' : c.estado === 'anulando' ? '<span class="chip c-w">Baja en proceso</span>'
+      : c.puede_anular ? ` <button class="btn btn-sm ${c.nrus ? '' : 'btn-sec'}" title="Resumen diario de SUNAT: se puede hasta el ${fin(c.anular_hasta)}" onclick="anularBoleta(${c.id}, '${esc(c.numero_txt)}', '${fin(c.anular_hasta)}')">Anular boleta (baja)</button><div class="sub">hasta el ${fin(c.anular_hasta)}</div>`
+      : c.nrus && c.tipo === 'boleta' && !c.anulado_por_nc ? `<span class="sub">Nuevo RUS no emite notas de crédito. ${esc(c.anular_motivo || '')}</span>` : '';
     return `<tr>
       <td><div class="nom mono">${esc(c.numero_txt)}</div><div class="sub">${NOMBRE_TIPO[c.tipo]}${c.es_anticipo ? ' de anticipo' : ''} · ${esc(c.empresa)}</div></td>
       <td>${fechaTxt(c.fecha_emision)}</td>
       <td><div class="nom">${esc(c.cliente_nombre)}</div><div class="sub mono">${esc(c.cliente_doc || '')}</div></td>
       <td><span class="mono">${esc(c.sale_code || '—')}</span>${vt ? `<div><span class="chip ${vc}">${vt}</span></div>` : ''}</td>
       <td class="n">${S(c.total, c.moneda)}</td>
-      <td>${nc}${puede ? `<button class="btn btn-sm ${nc ? 'btn-sec' : ''}" onclick="abrirNC(${c.id})">${nc ? 'Otra nota de crédito' : 'Emitir nota de crédito'}</button>` : c.anulado_por_nc ? '' : '<span class="sub">Anticipo ya descontado</span>'}</td></tr>`;
+      <td>${nc}${puede ? `<button class="btn btn-sm ${nc ? 'btn-sec' : ''}" onclick="abrirNC(${c.id})">${nc ? 'Otra nota de crédito' : 'Emitir nota de crédito'}</button>` : c.anulado_por_nc || c.nrus || c.baja_estado ? '' : '<span class="sub">Anticipo ya descontado</span>'}${baja}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="vacio">No se encontraron facturas ni boletas del portal con esa búsqueda</td></tr>';
 }
 async function abrirGuia(origen) {

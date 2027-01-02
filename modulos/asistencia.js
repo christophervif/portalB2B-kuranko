@@ -44,6 +44,12 @@
 //  completo no se exige; las horas justificadas cancelan la deuda de ese día y
 //  la tardanza no cuenta.
 //
+//  Vacaciones (MYPE 15 días o régimen general 30, por año de servicio desde la
+//  fecha de ingreso): se cuentan en días CALENDARIO. Con horario lun–sáb, 15 días
+//  seguidos = 11 de lun–vie + 2 sábados + 2 domingos. Si las toma por partes, no
+//  puede usar más días de lun–vie que esa cuota (le tocan sus sábados) y los
+//  domingos incluidos se descuentan solos. Se registran como ausencia "Vacaciones".
+//
 //  Control cruzado (pasivo): lee del sistema principal (solo lectura) la primera
 //  y la última acción de cada usuario en el día (ventas, movimientos de stock…)
 //  para comparar "marcó a las 8:55" con "empezó a trabajar a las 9:30".
@@ -214,6 +220,9 @@ module.exports = function registrarAsistencia({
     try { await portalPool.query(`ALTER TABLE asist_config ADD COLUMN feriados_ini TINYINT NOT NULL DEFAULT 0`); } catch (e) { /* ya existe */ }
     // Solo marcar desde equipos autorizados (lista global, p. ej. la PC de la tienda)
     try { await portalPool.query(`ALTER TABLE asist_config ADD COLUMN solo_equipos TINYINT NOT NULL DEFAULT 0, ADD COLUMN equipos_marcado TEXT NULL`); } catch (e) { /* ya existen */ }
+    // Vacaciones: días por año (15 MYPE / 30 general), fecha de ingreso y días ya tomados antes del sistema
+    try { await portalPool.query(`ALTER TABLE asist_config ADD COLUMN vac_dias INT NOT NULL DEFAULT 15`); } catch (e) { /* ya existe */ }
+    try { await portalPool.query(`ALTER TABLE asist_personal ADD COLUMN fecha_ingreso DATE NULL, ADD COLUMN vac_previas INT NOT NULL DEFAULT 0`); } catch (e) { /* ya existen */ }
     const [[ini]] = await portalPool.query(`SELECT feriados_ini FROM asist_config WHERE id=1`);
     if (ini && !ini.feriados_ini) {
       for (const [f, n] of FERIADOS_PERU) await portalPool.query(`INSERT IGNORE INTO asist_feriados (fecha, nombre, creado_por) VALUES (?,?,'precarga')`, [f, n]);
@@ -607,6 +616,90 @@ module.exports = function registrarAsistencia({
   });
 
   // Historial propio del mes (el trabajador debe poder ver sus marcas)
+  // ═════════════════════════════════════════════════════════════════════════
+  //  VACACIONES
+  // ═════════════════════════════════════════════════════════════════════════
+  const sumarAnios = (f, n) => { const y = +f.slice(0, 4) + n, m = f.slice(5, 7), d = f.slice(8, 10);
+    const ult = new Date(Date.UTC(y, +m, 0)).getUTCDate(); return y + '-' + m + '-' + p2(Math.min(+d, ult)); };
+  // Tipo de día según su horario: lun–vie laborable, sábado laborable, o descanso (domingo, y sábado si no trabaja)
+  const tipoDia = (h, f) => { const d = diaSemana(f); return h[d] ? (d === 6 ? 'sab' : 'lv') : 'desc'; };
+  // Cuota de cada tipo en N días seguidos empezando lunes (15 con lun–sáb → 11 lv, 2 sab, 2 desc)
+  function cuotas(h, N) { const q = { lv: 0, sab: 0, desc: 0 }; for (let i = 0; i < N; i++) q[tipoDia(h, sumarDias('2024-01-01', i))]++; return q; } // 2024-01-01 es lunes
+
+  async function vacacionesDe(usuario, extra = null) {
+    const c = await leerConfig();
+    const [[p]] = await portalPool.query(`SELECT *, DATE_FORMAT(fecha_ingreso,'%Y-%m-%d') AS ingreso FROM asist_personal WHERE usuario=?`, [usuario]);
+    if (!p) return null;
+    const N = [15, 30].includes(Number(c.vac_dias)) ? Number(c.vac_dias) : 15;
+    const h = horarioDe(p, c), q = cuotas(h, N), hoy = fechaLimaDe(new Date());
+    const out = { usuario, nombre: p.nombre || usuario, dias_por_anio: N, cuota_anual: q, ingreso: p.ingreso || null, previas: Number(p.vac_previas) || 0 };
+    // Días tomados: ausencias "Vacaciones" de día completo (todos los días del rango, incluidos domingos y feriados)
+    const [jr] = await portalPool.query(
+      `SELECT id, DATE_FORMAT(desde,'%Y-%m-%d') AS desde, DATE_FORMAT(hasta,'%Y-%m-%d') AS hasta, nota FROM asist_justificaciones
+       WHERE usuario=? AND tipo='vacaciones' AND minutos IS NULL ORDER BY desde`, [usuario]);
+    const tomas = jr.map(j => ({ ...j }));
+    if (extra) tomas.push({ id: null, desde: extra.desde, hasta: extra.hasta, nueva: true });
+    const dias = [];
+    tomas.forEach(t => {
+      const det = { lv: 0, sab: 0, desc: 0 };
+      for (let f = t.desde; f <= t.hasta; f = sumarDias(f, 1)) { const k = tipoDia(h, f); det[k]++; dias.push({ f, k, nueva: !!t.nueva }); }
+      t.dias = det.lv + det.sab + det.desc; t.detalle = det;
+    });
+    out.tomadas = tomas.filter(t => !t.nueva);
+    if (!p.ingreso) { out.configurado = false; return out; }
+    out.configurado = true;
+    // Periodos: cada año completo de servicio da N días; se gozan dentro del año siguiente
+    const periodos = [];
+    for (let k = 1; k <= 60; k++) {
+      const gana = sumarAnios(p.ingreso, k);
+      if (gana > hoy) { out.proximo = { fecha: gana, dias: N }; break; }
+      periodos.push({ n: k, desde: sumarAnios(p.ingreso, k - 1), gana, vence: sumarDias(sumarAnios(p.ingreso, k + 1), -1), dias: N, usados: 0 });
+    }
+    const anios = periodos.length;
+    const Q = { lv: q.lv * anios, sab: q.sab * anios, desc: q.desc * anios };
+    const usados = { lv: 0, sab: 0, desc: 0 };
+    dias.forEach(d => { usados[d.k]++; });
+    const total = usados.lv + usados.sab + usados.desc + out.previas;
+    // Cada día usado se asigna al periodo más antiguo con saldo (los "ya tomados antes" van primero)
+    let porAsignar = total;
+    periodos.forEach(pe => { const u = Math.min(pe.dias, porAsignar); pe.usados = u; porAsignar -= u; });
+    const ganados = anios * N, rem = ganados - total;
+    const dom = Math.max(0, Math.min(Math.max(0, Q.desc - usados.desc), rem));
+    const sab = Math.max(0, Math.min(Math.max(0, Q.sab - usados.sab), rem - dom));
+    const lv = Math.max(0, rem - dom - sab);
+    out.periodos = periodos;
+    out.ganados = ganados;
+    out.usados = { ...usados, total, previas: out.previas };
+    out.quedan = { total: Math.max(0, rem), lv, sab, dom, exceso: rem < 0 ? -rem : 0, dom_auto: 0 };
+    // Si ya solo le quedan domingos (usó todos sus días laborables), esos domingos se descuentan solos
+    if (!lv && !sab && dom) { out.quedan.dom_auto = dom; out.quedan.dom = 0; out.quedan.total = 0; out.usados.desc += dom; out.usados.total += dom;
+      let r2 = out.usados.total; periodos.forEach(pe => { const u = Math.min(pe.dias, r2); pe.usados = u; r2 -= u; }); }
+    out.vencidos = periodos.filter(pe => pe.vence < hoy && pe.usados < pe.dias).map(pe => ({ n: pe.n, vence: pe.vence, pendientes: pe.dias - pe.usados }));
+    return out;
+  }
+
+  // ¿Se puede registrar este pedido? Devuelve la lista de problemas (vacía = ok)
+  async function validarVacaciones(usuario, desde, hasta) {
+    const v0 = await vacacionesDe(usuario);
+    if (!v0) return ['Trabajador no encontrado'];
+    if (!v0.configurado) return ['Primero pon su fecha de ingreso en Personal, para saber cuántos días le corresponden.'];
+    const c = await leerConfig();
+    const [[p]] = await portalPool.query(`SELECT * FROM asist_personal WHERE usuario=?`, [usuario]);
+    const h = horarioDe(p, c);
+    const det = { lv: 0, sab: 0, desc: 0 };
+    for (let f = desde; f <= hasta; f = sumarDias(f, 1)) det[tipoDia(h, f)]++;
+    const n = det.lv + det.sab + det.desc, probs = [];
+    if (n > v0.quedan.total) probs.push(`Pide ${n} días y solo le quedan ${v0.quedan.total}${v0.proximo ? ` (el ${v0.proximo.fecha.split('-').reverse().join('/')} gana ${v0.proximo.dias} más)` : ''}.`);
+    else if (n < 7 && det.lv > v0.quedan.lv)
+      probs.push(`Ya no le quedan días sueltos de lunes a viernes (le quedan ${v0.quedan.lv}). Los días que le faltan son ${v0.quedan.sab} sábado(s) y ${v0.quedan.dom} domingo(s): debe tomar sus sábados.`);
+    return probs;
+  }
+
+  app.get('/api/asistencia/mis-vacaciones', authAdmin, async (req, res) => {
+    try { await asegurarTablas(); res.json(await vacacionesDe(quien(req)) || {}); }
+    catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   app.get('/api/asistencia/mis-marcas', authAdmin, async (req, res) => {
     try {
       await asegurarTablas();
@@ -1144,6 +1237,7 @@ module.exports = function registrarAsistencia({
       r.forEach(p => {
         p.horario_propio = horarioPropio(p, c);
         p.horario = horarioDe(p, c);
+        p.fecha_ingreso = p.fecha_ingreso ? fechaLimaDe(new Date(p.fecha_ingreso.getTime ? p.fecha_ingreso.getTime() + 12 * 3600000 : Date.parse(p.fecha_ingreso))) : null;
         if (p.ult_geo) { const d = deUtcSql(p.ult_geo); p.ult_geo = fechaLimaDe(d) + ' ' + horaLimaDe(d); }
         p.tiene_geo = !!p.geo_token; delete p.geo_token; // la clave solo se muestra al generarla
       });
@@ -1162,8 +1256,10 @@ module.exports = function registrarAsistencia({
       await fichaDe(b.usuario);
       // horario null = usa el general. Se limpian los campos sueltos de la versión anterior.
       await portalPool.query(
-        `UPDATE asist_personal SET nombre=?, controlar=?, horario_json=?, hora_entrada=NULL, hora_salida=NULL, dias=NULL, prod_user_id=? WHERE usuario=?`,
-        [recortar(b.nombre, 120) || b.usuario, b.controlar ? 1 : 0, h ? aJson(h) : null, Number(b.prod_user_id) || null, b.usuario]);
+        `UPDATE asist_personal SET nombre=?, controlar=?, horario_json=?, hora_entrada=NULL, hora_salida=NULL, dias=NULL, prod_user_id=?,
+           fecha_ingreso=?, vac_previas=? WHERE usuario=?`,
+        [recortar(b.nombre, 120) || b.usuario, b.controlar ? 1 : 0, h ? aJson(h) : null, Number(b.prod_user_id) || null,
+          fechaValida(b.fecha_ingreso) ? b.fecha_ingreso : null, Math.max(0, Math.min(365, Math.round(Number(b.vac_previas) || 0))), b.usuario]);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -1288,6 +1384,18 @@ module.exports = function registrarAsistencia({
     catch (e) { res.status(500).json({ error: e.message }); }
   });
 
+  // ── Vacaciones de todos (o de uno) ──
+  app.get('/api/asistencia/admin/vacaciones', authAdmin, mAsis, async (req, res) => {
+    try {
+      await asegurarTablas();
+      const u = recortar(req.query.usuario, 80);
+      const [pers] = await portalPool.query(`SELECT usuario FROM asist_personal WHERE controlar=1 ${u ? 'AND usuario=?' : ''} ORDER BY nombre`, u ? [u] : []);
+      const out = [];
+      for (const x of pers) out.push(await vacacionesDe(x.usuario));
+      res.json(out.filter(Boolean));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   // ── Ausencias justificadas ──
   app.get('/api/asistencia/admin/justificaciones', authAdmin, mAsis, async (req, res) => {
     try {
@@ -1320,6 +1428,10 @@ module.exports = function registrarAsistencia({
         if (hasta !== b.desde) return res.status(400).json({ error: 'Un permiso por horas es de un solo día' });
       }
       await fichaDe(b.usuario);
+      if (b.tipo === 'vacaciones' && minutos == null && !b.forzar) {
+        const probs = await validarVacaciones(b.usuario, b.desde, hasta);
+        if (probs.length) return res.status(409).json({ error: probs.join(' '), puede_forzar: true });
+      }
       await portalPool.query(
         `INSERT INTO asist_justificaciones (usuario, desde, hasta, tipo, minutos, nota, creado_por, creado_ts) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP())`,
         [b.usuario, b.desde, hasta, b.tipo, minutos, recortar(b.nota, 300) || null, quien(req)]);
@@ -1382,9 +1494,9 @@ module.exports = function registrarAsistencia({
       const ent = (v, min, max, def) => { const n = Math.round(Number(v)); return isFinite(n) ? Math.min(max, Math.max(min, n)) : def; };
       const tz = ['+00:00', '-05:00'].includes(b.prod_tz) ? b.prod_tz : '+00:00';
       await portalPool.query(
-        `UPDATE asist_config SET horario_json=?, hora_entrada=?, hora_salida=?, dias=?, tolerancia_min=?, precision_max_m=?, min_jornada_min=?, prod_tz=? WHERE id=1`,
+        `UPDATE asist_config SET horario_json=?, hora_entrada=?, hora_salida=?, dias=?, tolerancia_min=?, precision_max_m=?, min_jornada_min=?, prod_tz=?, vac_dias=? WHERE id=1`,
         [aJson(h), d1.entrada, d1.salida, dias, ent(b.tolerancia_min, 0, 120, 10), ent(b.precision_max_m, 20, 2000, 150),
-          ent(b.min_jornada_min, 0, 600, 30), tz]);
+          ent(b.min_jornada_min, 0, 600, 30), tz, [15, 30].includes(Number(b.vac_dias)) ? Number(b.vac_dias) : 15]);
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
@@ -1436,5 +1548,5 @@ module.exports = function registrarAsistencia({
     } catch (e) { res.status(500).json({ error: 'Error al generar el Excel: ' + e.message }); }
   });
 
-  return { prepararTablas: asegurarTablas, _test: { lineaDia, distanciaM, ipCliente, fechaLimaDe, horaLimaDe, diaSemana } };
+  return { prepararTablas: asegurarTablas, _test: { cuotas, tipoDia, sumarAnios, lineaDia, distanciaM, ipCliente, fechaLimaDe, horaLimaDe, diaSemana } };
 };

@@ -147,6 +147,13 @@ tr:hover td{background:var(--hover)}
 details.dxd>summary{cursor:pointer;font-weight:600;color:var(--white);font-size:14px;list-style:none}
 details.dxd>summary::before{content:'▸ ';color:var(--muted)}
 details.dxd[open]>summary::before{content:'▾ '}
+.vac-l{font-size:12.5px;margin-top:6px;color:var(--text2)}
+.vac-l a{color:var(--accent)}
+.vac-dias{margin-top:6px;font-size:12px;color:var(--muted2);text-align:left;line-height:1.6}
+.vac-card{border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin-bottom:10px;background:var(--surface2)}
+.vac-card .cab{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
+.vac-card .nom{font-weight:700;color:var(--white)}
+.vac-card a{color:var(--accent)}
 </style>
 </head>
 <body>
@@ -174,6 +181,7 @@ details.dxd[open]>summary::before{content:'▾ '}
       <button class="btn btn-marcar" id="btn-marcar" disabled>…</button>
       <div class="red" id="mi-red"></div>
       <div class="resultado" id="mi-resultado"></div>
+      <div style="margin-top:12px" id="mi-vac-btn"></div>
     </div>
     <div class="card" id="mi-hist-card">
       <div class="fila" style="justify-content:space-between;margin-bottom:8px">
@@ -199,6 +207,7 @@ details.dxd[open]>summary::before{content:'▾ '}
         <button class="btn btn-sec" onclick="descargarExcel()">⬇ Excel</button>
         <button class="btn btn-sec" onclick="abrirManual()">+ Marca manual</button>
         <button class="btn btn-sec" onclick="abrirJust()">+ Justificar ausencia</button>
+        <button class="btn btn-sec" onclick="abrirVacaciones()">🌴 Vacaciones</button>
       </div>
     </div>
     <div class="card">
@@ -291,6 +300,7 @@ details.dxd[open]>summary::before{content:'▾ '}
       <div id="cfg-horario"></div>
       <div class="fila" style="margin-top:12px">
         <label class="f">Tolerancia de llegada (min)<input type="number" id="cfg-tol" style="width:120px"></label>
+        <label class="f">Vacaciones por año<select id="cfg-vac"><option value="15">15 días (MYPE inscrita en REMYPE)</option><option value="30">30 días (régimen general)</option></select></label>
       </div>
       <div class="desc" style="margin-top:6px">Si llega tarde pero ese día completa sus horas (se queda más), la tardanza figura como <b>compensada</b>. Lo que falte o sobre se acumula en el <b>saldo de horas</b> del mes.</div>
     </div>
@@ -316,6 +326,18 @@ details.dxd[open]>summary::before{content:'▾ '}
       <div class="desc" style="margin-top:8px">Si las horas de "Sistema" en el reporte salen corridas 5 horas, cambia la última opción.</div>
       <button class="btn" style="margin-top:12px" onclick="guardarConfig()">Guardar ajustes</button>
     </div>
+  </div>
+</div>
+
+<!-- Modal: vacaciones -->
+<div class="modal" id="modal-vac" onclick="if(event.target===this)this.style.display='none'">
+  <div class="caja ancha">
+    <div class="fila" style="justify-content:space-between;align-items:center">
+      <h3 id="vac-titulo">Vacaciones</h3>
+      <div style="display:flex;gap:6px"><button class="btn btn-sm" id="vac-reg" onclick="$('modal-vac').style.display='none';abrirJust(null,null,'vacaciones')">+ Registrar vacaciones</button><button class="btn btn-sec btn-sm" onclick="$('modal-vac').style.display='none'">Cerrar</button></div>
+    </div>
+    <div class="desc" id="vac-desc" style="margin-top:6px">Se cuentan en días calendario: si las toma por partes, primero se le acaban los días de lunes a viernes, luego le tocan sus sábados, y los domingos se descuentan solos.</div>
+    <div id="vac-cuerpo" style="margin-top:10px"></div>
   </div>
 </div>
 
@@ -387,7 +409,7 @@ const esc=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 async function api(ep,body){
   const r=await fetch(ep,body?{method:'POST',headers:{'Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body)}:{headers:{'Authorization':'Bearer '+TOKEN}});
   let d={};try{d=await r.json();}catch(e){}
-  if(!r.ok)throw new Error(d.error||'Error '+r.status);
+  if(!r.ok){const er=new Error(d.error||'Error '+r.status);er.data=d;er.status=r.status;throw er;}
   return d;
 }
 function toast(m,err){const t=$('toast');t.textContent=m;t.className='toast'+(err?' err':'');t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',3800);}
@@ -460,7 +482,7 @@ async function cargarMiEstado(){
       }
       actualizarNumObs();
     }
-    if(ESTADO.controlar)cargarMisMarcas();
+    if(ESTADO.controlar){cargarMisMarcas();cargarMisVacaciones();}
     else $('mi-hist-card').style.display='none';
   }catch(e){$('mi-saludo').textContent=e.message;}
 }
@@ -589,6 +611,7 @@ async function cargarReporte(){
       '</div>').join('')||'<div class="vacio">Sin datos</div>';
     let JL=[];try{JL=await api('/api/asistencia/admin/justificaciones?'+qsRango()+'&usuario='+encodeURIComponent($('rep-usuario').value));}catch(e){}
     pintarMes(d,JL);
+    cargarVacacionesRep();
     FILAS=d.filas;
     $('rep-det').innerHTML=d.filas.map((f,i)=>tarjetaDia(f,i)).join('')||'<div class="vacio">Sin datos en el rango</div>';
   }catch(e){$('rep-det').innerHTML='<div class="vacio">'+esc(e.message)+'</div>';}
@@ -608,25 +631,83 @@ async function saldarTotal(usuario,total){
   try{await api('/api/asistencia/admin/ajustes',{usuario,minutos:n,nota});toast('Saldo ajustado');cargarReporte();}catch(e){toast(e.message,true);}
 }
 
+// ── Vacaciones ──
+const fDMY=f=>f?f.slice(8)+'/'+f.slice(5,7)+'/'+f.slice(0,4):'';
+const rangoTxt=t=>t.desde===t.hasta?fmtF(t.desde):fmtF(t.desde)+'–'+fmtF(t.hasta);
+function desgloseVac(q){const x=[];if(q.lv)x.push(q.lv+' L–V');if(q.sab)x.push(q.sab+' sáb');if(q.dom)x.push(q.dom+' dom');return x.join(' · ');}
+function lineaVac(v,yo){
+  if(!v||!v.usuario)return '';
+  if(!v.configurado)return yo?'':'<span class="sub">Falta su fecha de ingreso (Personal)</span>';
+  let t='🌴 Vacaciones: '+(yo?'te quedan':'le quedan')+' <b>'+v.quedan.total+' día'+(v.quedan.total===1?'':'s')+'</b>'+(v.quedan.total?' <span class="sub">('+desgloseVac(v.quedan)+')</span>':'');
+  if(!v.ganados&&v.proximo)t='🌴 Vacaciones: '+(yo?'ganas':'gana')+' '+v.proximo.dias+' días el '+fDMY(v.proximo.fecha);
+  else if(v.proximo)t+=' <span class="sub">· el '+fDMY(v.proximo.fecha)+' '+(yo?'ganas':'gana')+' '+v.proximo.dias+' más</span>';
+  if(v.quedan.dom_auto)t+=' <span class="sub">· se descontaron '+v.quedan.dom_auto+' domingo(s) incluidos</span>';
+  if(v.quedan.exceso)t+=' <span class="neg">· adelantó '+v.quedan.exceso+' día(s)</span>';
+  if((v.vencidos||[]).length)t+=' <span class="neg">· '+v.vencidos.reduce((a,x)=>a+x.pendientes,0)+' día(s) de un periodo ya vencido</span>';
+  return t;
+}
+function listaTomadas(v,quitar){
+  if(!v.tomadas||!v.tomadas.length)return v.previas?'<div class="vac-dias">Antes del sistema: '+v.previas+' día(s)</div>':'<div class="vac-dias">Todavía no ha tomado vacaciones.</div>';
+  return '<div class="vac-dias">'+(v.previas?'Antes del sistema: '+v.previas+' día(s)<br>':'')+v.tomadas.slice().reverse().map(t=>'• '+rangoTxt(t)+'/'+t.hasta.slice(0,4)+' — <b>'+t.dias+' día'+(t.dias===1?'':'s')+'</b> <span class="sub">('+desgloseVac({lv:t.detalle.lv,sab:t.detalle.sab,dom:t.detalle.desc})+')</span>'+(t.nota?' — '+esc(t.nota):'')+(quitar&&t.id?' <a href="#" onclick="quitarJust('+t.id+');return false">quitar</a>':'')).join('<br>')+'</div>';
+}
+let MI_VAC=null;
+async function cargarMisVacaciones(){
+  try{MI_VAC=await api('/api/asistencia/mis-vacaciones');}catch(e){MI_VAC=null;}
+  $('mi-vac-btn').innerHTML=MI_VAC&&MI_VAC.configurado?'<button class="btn btn-sec btn-sm" onclick="verMisVacaciones()">🌴 Mis vacaciones</button>':'';
+}
+function verMisVacaciones(){
+  const v=MI_VAC;if(!v)return;
+  $('vac-titulo').textContent='Mis vacaciones';$('vac-reg').style.display='none';
+  $('vac-desc').textContent='Se cuentan en días calendario: si las tomas por partes, primero se acaban tus días de lunes a viernes, luego te tocan tus sábados, y los domingos se descuentan solos.';
+  $('vac-cuerpo').innerHTML='<div class="vac-card"><div>'+lineaVac(v,true)+'</div>'+
+    (v.periodos&&v.periodos.length?'<div class="sub" style="margin-top:4px">'+v.dias_por_anio+' días por año · '+v.periodos.map(pe=>'periodo '+pe.n+': usaste '+pe.usados+' de '+pe.dias+', vence '+fDMY(pe.vence)).join(' · ')+'</div>':'')+
+    '<div style="margin-top:8px;font-weight:600;font-size:13px">Días que tomaste</div>'+listaTomadas(v,false)+'</div>';
+  $('modal-vac').style.display='flex';
+}
+async function abrirVacaciones(){
+  $('vac-titulo').textContent='Vacaciones';$('vac-reg').style.display='';
+  $('vac-desc').textContent='Se cuentan en días calendario: si las toma por partes, primero se le acaban los días de lunes a viernes, luego le tocan sus sábados, y los domingos se descuentan solos.';
+  $('vac-cuerpo').innerHTML='<div class="vacio">Cargando…</div>';$('modal-vac').style.display='flex';
+  await cargarVacacionesRep();
+}
+async function cargarVacacionesRep(){
+  if($('modal-vac').style.display!=='flex')return;
+  try{
+    const l=await api('/api/asistencia/admin/vacaciones'+($('rep-usuario').value?'?usuario='+encodeURIComponent($('rep-usuario').value):''));
+    $('vac-cuerpo').innerHTML=l.map(v=>'<div class="vac-card"><div class="cab"><span class="nom">'+esc(v.nombre)+'</span><span>'+lineaVac(v,false)+'</span></div>'+
+      (v.configurado?'<div class="sub" style="margin-top:4px">Ingreso: '+fDMY(v.ingreso)+' · '+v.dias_por_anio+' días por año ('+desgloseVac({lv:v.cuota_anual.lv,sab:v.cuota_anual.sab,dom:v.cuota_anual.desc})+')'+
+        (v.periodos.length?' · '+v.periodos.map(pe=>'periodo '+pe.n+': '+pe.usados+'/'+pe.dias+' usados, vence '+fDMY(pe.vence)).join(' · '):'')+'</div>'+listaTomadas(v,true):'')+
+      (v.configurado?'<div style="margin-top:6px"><a href="#" onclick="$(\'modal-vac\').style.display=\'none\';abrirJust(\''+esc(v.usuario)+'\',null,\'vacaciones\');return false">+ registrar vacaciones</a></div>':'')+'</div>').join('')||'<div class="vacio">Sin personal</div>';
+  }catch(e){$('vac-cuerpo').innerHTML='<div class="vacio">'+esc(e.message)+'</div>';}
+}
+
 // ── Justificar ausencia ──
 const fmtF=f=>f.slice(8)+'/'+f.slice(5,7);
 let MODO_JU='dia';
 function modoJust(m){MODO_JU=m;$('ju-m-dia').classList.toggle('on',m==='dia');$('ju-m-horas').classList.toggle('on',m==='horas');
   $('ju-f-hasta').style.display=m==='dia'?'':'none';$('ju-f-horas').style.display=m==='horas'?'':'none';
   $('ju-ayuda').textContent=m==='dia'?'Esos días no se exigen horas ni cuentan como falta.':'Esas horas no se le descuentan ese día (por ejemplo, salió a una cita médica) y la tardanza no cuenta.';}
-async function abrirJust(usuario,fecha){
+async function abrirJust(usuario,fecha,tipo){
   await asegurarPersonal();
   $('ju-usuario').innerHTML=PERSONAL.filter(p=>p.controlar).map(p=>'<option value="'+esc(p.usuario)+'">'+esc(p.nombre||p.usuario)+'</option>').join('');
   if(usuario)$('ju-usuario').value=usuario;else if($('rep-usuario').value)$('ju-usuario').value=$('rep-usuario').value;
   $('ju-desde').value=fecha||hoyLima();$('ju-hasta').value=fecha||hoyLima();$('ju-nota').value='';
+  $('ju-tipo').value=tipo||'medico';
   modoJust('dia');$('modal-just').style.display='flex';
 }
 async function guardarJust(){
   const b={usuario:$('ju-usuario').value,tipo:$('ju-tipo').value,desde:$('ju-desde').value,nota:$('ju-nota').value};
   if(MODO_JU==='dia')b.hasta=$('ju-hasta').value;
   else{const t=$('ju-horas').value;if(!t)return toast('Indica cuántas horas',true);const[h,m]=t.split(':').map(Number);b.minutos=h*60+m;b.hasta=b.desde;}
-  try{await api('/api/asistencia/admin/justificaciones',b);$('modal-just').style.display='none';toast('Ausencia justificada');cargarReporte();}
-  catch(e){toast(e.message,true);}
+  try{
+    try{await api('/api/asistencia/admin/justificaciones',b);}
+    catch(e){
+      if(!(e.data&&e.data.puede_forzar))throw e;
+      if(!confirm(e.message+'\n\n¿Registrarlo igual? (solo si lo acordaron por escrito, por ejemplo un adelanto de vacaciones)'))return;
+      b.forzar=true;await api('/api/asistencia/admin/justificaciones',b);
+    }
+    $('modal-just').style.display='none';toast(b.tipo==='vacaciones'?'Vacaciones registradas':'Ausencia justificada');cargarReporte();
+  }catch(e){toast(e.message,true);}
 }
 async function quitarJust(id){
   if(!confirm('¿Quitar esta justificación? Esos días volverán a contar normalmente.'))return;
@@ -903,6 +984,8 @@ async function cargarPersonal(){
       '<label class="f" style="flex:1;min-width:150px">Nombre<input id="pn-'+i+'" value="'+esc(p.nombre||'')+'"></label>'+
 
       '<label class="f" style="min-width:180px">Usuario en el sistema<select id="pu-'+i+'">'+opcSis(p.prod_user_id)+'</select></label>'+
+      '<label class="f" title="Para calcular sus vacaciones">Fecha de ingreso<input type="date" id="pf-'+i+'" value="'+esc(p.fecha_ingreso||'')+'"></label>'+
+      '<label class="f" title="Días de vacaciones que ya tomó antes de usar este sistema (de sus periodos ya ganados)">Vacaciones ya tomadas antes<input type="number" min="0" id="pv-'+i+'" value="'+(p.vac_previas||0)+'" style="width:90px"></label>'+
     '</div>'+
     '<div style="margin-top:10px"><label style="display:inline-flex;gap:6px;align-items:center;font-size:12.5px"><input type="checkbox" id="ph-'+i+'"'+(p.horario_propio?' checked':'')+' onchange="document.getElementById(\'pg-'+i+'\').classList.toggle(\'off\',!this.checked)"> Horario propio <span class="sub">(si no, usa el general de Ajustes)</span></label>'+gridHorario('pg-'+i,p.horario,!p.horario_propio)+'</div>'+
     '<div class="sub" style="margin-top:8px">Equipos registrados: '+(p.equipos.length?p.equipos.map(e=>esc(e.etiqueta)+' <span class="sub">(desde '+esc(e.desde||'')+')</span> <a href="#" onclick="quitarEquipo('+i+',\''+esc(e.id)+'\');return false">quitar</a>').join(' · '):'ninguno (se registra al marcar)')+'</div>'+
@@ -916,7 +999,7 @@ async function guardarPersona(i){
   const p=PERSONAL[i];
   try{
     const horario=$('ph-'+i).checked?leerHorario('pg-'+i):null;
-    await api('/api/asistencia/admin/personal',{usuario:p.usuario,nombre:$('pn-'+i).value,controlar:$('pc-'+i).checked,horario,prod_user_id:$('pu-'+i).value});
+    await api('/api/asistencia/admin/personal',{usuario:p.usuario,nombre:$('pn-'+i).value,controlar:$('pc-'+i).checked,horario,prod_user_id:$('pu-'+i).value,fecha_ingreso:$('pf-'+i).value,vac_previas:$('pv-'+i).value});
     toast('Guardado');cargadas.reporte=0;await asegurarPersonal(true);
   }catch(e){toast(e.message,true);}
 }
@@ -1027,12 +1110,12 @@ async function cargarConfig(){
   try{
     const c=await api('/api/asistencia/admin/config');
     $('cfg-horario').innerHTML=gridHorario('cfg-grid',c.horario);$('cfg-tol').value=c.tolerancia_min;
-    $('cfg-prec').value=c.precision_max_m;$('cfg-min').value=c.min_jornada_min;$('cfg-tz').value=c.prod_tz;
+    $('cfg-prec').value=c.precision_max_m;$('cfg-min').value=c.min_jornada_min;$('cfg-tz').value=c.prod_tz;$('cfg-vac').value=String(c.vac_dias||15);
   }catch(e){toast(e.message,true);}
 }
 async function guardarConfig(){
   try{
-    await api('/api/asistencia/admin/config',{horario:leerHorario('cfg-grid'),tolerancia_min:$('cfg-tol').value,precision_max_m:$('cfg-prec').value,min_jornada_min:$('cfg-min').value,prod_tz:$('cfg-tz').value});
+    await api('/api/asistencia/admin/config',{horario:leerHorario('cfg-grid'),tolerancia_min:$('cfg-tol').value,precision_max_m:$('cfg-prec').value,min_jornada_min:$('cfg-min').value,prod_tz:$('cfg-tz').value,vac_dias:$('cfg-vac').value});
     toast('Ajustes guardados');cargadas.reporte=0;
   }catch(e){toast(e.message,true);}
 }

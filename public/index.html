@@ -209,7 +209,7 @@ tbody tr.clickable:hover td{background:var(--hover)}
             <button class="btn btn-green btn-sm" onclick="abrirReporte()">Reportar venta</button>
           </div>
         </div>
-        <p class="muted" style="font-size:11px;margin-bottom:10px">Columna <b>Mov.</b>: cambios de los últimos 60 días — <span style="color:#4ade80">●</span> entrada · <span style="color:#60a5fa">●</span> devolución · <span style="color:#fbbf24">●</span> venta. Toca los puntos para ver las fechas. <b>Sin vender</b>: tiempo desde la última venta (o desde que llegó, si nunca se vendió). Toca cualquier encabezado para ordenar. <b>Tu precio</b>: lo que te cobra Kuranko por cada unidad que vendes (PVP menos tu descuento).</p>
+        <p class="muted" style="font-size:11px;margin-bottom:10px">Columna <b>Mov.</b>: cambios de los últimos 60 días — <span style="color:#4ade80">●</span> entrada · <span style="color:#60a5fa">●</span> devolución · <span style="color:#fbbf24">●</span> venta. Toca los puntos para ver las fechas. <b>Sin vender</b>: tiempo desde la última venta (o desde que llegó, si nunca se vendió). Toca cualquier encabezado para ordenar. <b>Tu precio</b>: lo que te cobra Kuranko por cada unidad que vendes (PVP menos tu descuento). Debajo de cada producto, la <b>guía de remisión</b> de las unidades que tienes hoy.</p>
         <div id="stock-tabla"><div class="loading">Cargando...</div></div>
       </div>
     </div>
@@ -532,6 +532,23 @@ function antiguedadTxt(r){
   const tip=(r.nunca_vendido?'Nunca se vendió aquí · llegó el ':'Última venta: ')+fmtFecha(r.nunca_vendido?r.primera_entrada:r.ultima_venta_hist)+(r.ultima_entrada_hist?' · última entrada: '+fmtFecha(r.ultima_entrada_hist):'');
   return `<span style="${col}" title="${escP(tip)}">${t}</span>${r.nunca_vendido?'<div class="muted" style="font-size:10.5px">nunca vendido</div>':''}`;
 }
+// Guías de remisión de cada producto: de qué entregas son las unidades que tienes hoy (las más recientes)
+const guiaNom=g=>g.guia||('Transf. #'+g.id);
+function guiasTxt(r){
+  const g=r.guias||[];
+  if(!g.length&&!r.guias_sin)return '';
+  const t=g.slice(0,2).map(x=>`${escP(guiaNom(x))} · ${fmtFecha(x.fecha)}${(g.length>1||x.cant>1)?' ('+x.cant+')':''}`).join(' · ');
+  return `<div class="muted" style="font-size:11px;margin-top:3px">Guía: ${t}${g.length>2?' · +'+(g.length-2)+' más':''}${r.guias_sin?(t?' · ':'')+r.guias_sin+' sin guía':''}${(r.guias_hist||[]).length?` <a href="#" onclick="verGuias(this,${stockCache.indexOf(r)});return false">ver guías</a>`:''}</div>`;
+}
+function verGuias(a,i){
+  const fila=a.closest('tr'),sig=fila.nextElementSibling;
+  if(sig&&sig.classList.contains('guias-det')){sig.remove();a.textContent='ver guías';return;}
+  const r=stockCache[i],ya=new Map((r.guias||[]).map(x=>[x.id,x.cant]));
+  const filas=(r.guias_hist||[]).map(h=>`<tr><td data-label="Guía">${escP(guiaNom(h))}</td><td data-label="Fecha">${fmtFecha(h.fecha)}</td><td data-label="Tipo">${h.tipo==='entrega'?'Entregada':'Devuelta'}</td><td class="num" data-label="Unidades">${h.cant}</td><td class="num" data-label="Tienes hoy">${h.tipo==='entrega'?(ya.get(h.id)||0):'—'}</td></tr>`).join('');
+  const tr=document.createElement('tr');tr.className='guias-det';
+  tr.innerHTML=`<td colspan="8" style="background:var(--surface3);padding:10px"><table><thead><tr><th>Guía</th><th>Fecha</th><th>Tipo</th><th class="num">Unidades</th><th class="num" title="Unidades de esa guía que siguen en tu tienda (lo vendido o devuelto se descuenta de las guías más antiguas)">Tienes hoy</th></tr></thead><tbody>${filas}</tbody></table></td>`;
+  fila.after(tr);a.textContent='ocultar guías';
+}
 function pintarStock(){
   try{
     // Si tiene varias consignaciones (ej. una por RUC), se agrupan; dentro de cada una se ordena por la
@@ -544,7 +561,7 @@ function pintarStock(){
     const unica=varias?'':`<div class="muted" style="margin-bottom:10px;font-size:13px">${textoFactura(stockCache[0])}</div>`;
     const th=(k,t,cls,tit)=>`<th class="${cls||''}" style="cursor:pointer;user-select:none"${tit?` title="${tit}"`:''} onclick="ordenarStock('${k}')">${t}${stockOrden.k===k?(stockOrden.dir>0?' ↑':' ↓'):''}</th>`;
     c.innerHTML=unica+`<table class="responsive"><thead><tr>${th('producto','Producto')}${th('sku','SKU')}${th('mov','Mov.','','Ordena por antigüedad (días sin vender)')}${th('sinvender','Sin vender','num','Días desde la última venta en tu tienda; si nunca se vendió, desde que llegó')}${th('disponible','Disponible','num')}${th('vendido','Vendido hist.','num')}${th('precio','PVP','num','Precio de venta al público sugerido')}${th('tuprecio','Tu precio','num','Lo que te cobra Kuranko por cada unidad que vendes')}</tr></thead><tbody>`+
-      stockCache.map((r,i)=>(varias&&(i===0||stockCache[i-1].location_id!==r.location_id)?cabeceraConsig(r,8):'')+`<tr><td data-label="Producto">${r.variacion||r.producto}</td>
+      stockCache.map((r,i)=>(varias&&(i===0||stockCache[i-1].location_id!==r.location_id)?cabeceraConsig(r,8):'')+`<tr><td data-label="Producto">${r.variacion||r.producto}${guiasTxt(r)}</td>
         <td class="muted" data-label="SKU">${r.sku||'-'}</td>
         <td data-label="Movimientos">${indicadores(r,i)}</td>
         <td class="num" data-label="Sin vender">${antiguedadTxt(r)}</td>
@@ -831,7 +848,7 @@ async function enviarReporte(){
       console.error('[reporte] servidor',e);
       r={correo_enviado:false,sin_servidor:true,facturacion:[]};
     }
-    const linea=i=>`▪ ${i.cantidad} und — ${i.producto} (SKU: ${i.sku||'s/c'}) — ${i.precio_txt||'por confirmar'}${i.subtotal!=null&&i.cantidad>1?' c/u = '+fmt(i.subtotal):''}`;
+    const linea=i=>`▪ ${i.cantidad} und — ${i.producto} (SKU: ${i.sku||'s/c'}) — ${i.precio_txt||'por confirmar'}${i.subtotal!=null&&i.cantidad>1?' c/u = '+fmt(i.subtotal):''}${i.guias_txt?' — Guía: '+i.guias_txt:''}`;
     const totalTxt=l=>l.length&&l.every(i=>i.subtotal!=null)?`%0A*Total a pagar: ${fmt(l.reduce((a,i)=>a+i.subtotal,0))}*`:'';
     const lineas=(r.facturacion&&r.facturacion.length
       ? r.facturacion.map(g=>`*${g.texto}*%0A`+g.items.map(linea).join('%0A')+totalTxt(g.items)).join('%0A%0A')
@@ -887,7 +904,8 @@ function exportarPDF(){
 function exportarConsignacion(tipo){
   if(!stockCache.length){showToast('Nada que exportar',true);return;}
   if(tipo==='excel'){
-    const datos=stockCache.map(r=>({Producto:r.variacion||r.producto,SKU:r.sku,'Días sin vender':r.dias_sin_vender,'Nunca vendido':r.nunca_vendido?'Sí':'','Última venta':r.ultima_venta_hist?fmtFecha(r.ultima_venta_hist):'','Primera entrada':r.primera_entrada?fmtFecha(r.primera_entrada):'',Disponible:r.disponible,'Vendido histórico':r.vendido_hist,'PVP':+r.precio||0,'Tu precio':r.tu_precio==null?'por confirmar':+r.tu_precio,'IGV':igvCons(r).trim(),'Precio mínimo':r.precio_minimo?'Sí':''}));
+    const datos=stockCache.map(r=>({Producto:r.variacion||r.producto,SKU:r.sku,'Días sin vender':r.dias_sin_vender,'Nunca vendido':r.nunca_vendido?'Sí':'','Última venta':r.ultima_venta_hist?fmtFecha(r.ultima_venta_hist):'','Primera entrada':r.primera_entrada?fmtFecha(r.primera_entrada):'',Disponible:r.disponible,'Vendido histórico':r.vendido_hist,'PVP':+r.precio||0,'Tu precio':r.tu_precio==null?'por confirmar':+r.tu_precio,'IGV':igvCons(r).trim(),'Precio mínimo':r.precio_minimo?'Sí':'',
+      'Guías (unidades de hoy)':(r.guias||[]).map(g=>guiaNom(g)+' '+fmtFecha(g.fecha)+' ('+g.cant+')').join(', ')+(r.guias_sin?((r.guias||[]).length?', ':'')+r.guias_sin+' sin guía':'')}));
     const ws=XLSX.utils.json_to_sheet(datos);
     XLSX.utils.sheet_add_aoa(ws,[['Exportado: '+ahoraStr()]],{origin:-1});
     const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Consignación');

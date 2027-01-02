@@ -302,6 +302,40 @@ module.exports = function registrarPortalCliente({
     return out;
   }
 
+  // ── Guías de remisión por producto y consignación ──
+  //  Entregas = transferencias 04 hacia la consignación; devoluciones = 03 desde ella (stock_transfers,
+  //  reference_number = N° de guía). Las unidades que hoy tiene la tienda se asignan a las guías por
+  //  FIFO: lo que salió (ventas, devoluciones, ajustes) se descuenta de las guías más antiguas, así que
+  //  lo disponible corresponde a las entregas más recientes. Función pura (con prueba).
+  function guiasFifo(entregas, disponible) {
+    const ord = [...entregas].sort((a, b) => (new Date(a.fecha) - new Date(b.fecha)) || (a.id - b.id));
+    const total = ord.reduce((a, e) => a + Number(e.cant), 0);
+    let salio = Math.max(0, total - Math.max(0, Number(disponible) || 0));
+    const quedan = [];
+    ord.forEach(e => { const c = Number(e.cant); const usa = Math.min(c, salio); salio -= usa; if (c - usa > 0) quedan.push({ ...e, cant: c - usa }); });
+    const sinGuia = Math.max(0, (Number(disponible) || 0) - total);
+    return { quedan, sin_guia: sinGuia };
+  }
+  async function guiasDe(locs, pvids) {
+    const out = new Map();
+    if (!locs.length || !pvids.length) return out;
+    const [rows] = await prodPool.query(
+      `SELECT st.id, st.transfer_date AS fecha, st.reference_number AS guia, st.operation_type_code AS tipo,
+         CASE WHEN st.operation_type_code='04' THEN st.location_to_id ELSE st.location_from_id END AS loc,
+         sti.product_variation_id AS pvid, SUM(sti.quantity) AS cant
+       FROM stock_transfers st JOIN stock_transfer_items sti ON sti.stock_transfer_id = st.id
+       WHERE sti.product_variation_id IN (?) AND (
+         (st.operation_type_code='04' AND st.location_to_id IN (?)) OR (st.operation_type_code='03' AND st.location_from_id IN (?)))
+       GROUP BY st.id, st.transfer_date, st.reference_number, st.operation_type_code, loc, sti.product_variation_id`, [pvids, locs, locs]);
+    rows.forEach(r => {
+      const k = r.pvid + '|' + r.loc;
+      const g = out.get(k) || out.set(k, { entregas: [], devoluciones: [] }).get(k);
+      const x = { id: r.id, guia: r.guia || null, fecha: r.fecha, cant: Number(r.cant) };
+      (r.tipo === '04' ? g.entregas : g.devoluciones).push(x);
+    });
+    return out;
+  }
+
   app.get('/portal/consignacion', authCliente, async (req, res) => {
     const locs = req.cliente.locs;
     if (!locs.length) return res.json([]);
@@ -361,6 +395,8 @@ module.exports = function registrarPortalCliente({
       entradas.forEach(m => { (movMap[k(m.pvid, m.loc)] = movMap[k(m.pvid, m.loc)] || {}).ult_entrada = m.ult_entrada; });
       salidas.forEach(m => { Object.assign(movMap[k(m.pvid, m.loc)] = movMap[k(m.pvid, m.loc)] || {}, { ult_salida_transf: m.ult_salida_transf, ult_venta: m.ult_venta }); });
       const info = await infoConsignaciones(locs);
+      let gm = new Map();
+      try { gm = await guiasDe(locs, [...new Set(rows.map(r => Number(r.pvid)))]); } catch (e) { console.error('[portal] guías consignación', e.message); }
       let pr = new Map();
       try { pr = await preciosConsig(req.cliente.portal_user_id, rows); } catch (e) { console.error('[portal] precio consignación', e.message); }
       res.json(rows.map(r => {
@@ -377,7 +413,15 @@ module.exports = function registrarPortalCliente({
           ult_venta: m.ult_venta || null,
           // Para la tienda: su precio, si es el mínimo y el IGV (no se envía el costo)
           tu_precio: p.tu_precio != null ? p.tu_precio : null, precio_minimo: !!p.precio_minimo,
-          descuento: p.descuento != null ? p.descuento : null, igv: p.igv || ''
+          descuento: p.descuento != null ? p.descuento : null, igv: p.igv || '',
+          ...(() => { // guías: de qué entregas son las unidades de hoy + historial de entregas y devoluciones
+            const g = gm.get(r.pvid + '|' + r.location_id) || { entregas: [], devoluciones: [] };
+            const f = guiasFifo(g.entregas, r.disponible);
+            const lim = x => ({ guia: x.guia, id: x.id, fecha: x.fecha, cant: x.cant });
+            const porFecha = (a, b) => new Date(b.fecha) - new Date(a.fecha) || b.id - a.id;
+            return { guias: f.quedan.map(lim).sort(porFecha), guias_sin: f.sin_guia,
+              guias_hist: [...g.entregas.map(x => ({ ...lim(x), tipo: 'entrega' })), ...g.devoluciones.map(x => ({ ...lim(x), tipo: 'devolucion' }))].sort(porFecha) };
+          })()
         };
       }));
     } catch (e) { console.error('[portal] consignacion', e.message); res.status(500).json({ error: 'Error al consultar consignación' }); }
@@ -483,6 +527,24 @@ module.exports = function registrarPortalCliente({
     const IGV = i => i.igv === 'inc' ? ' inc. IGV' : i.igv === 'mas' ? ' + IGV' : '';
     const precioTxt = i => i.precio != null ? `${S(i.precio)}${IGV(i)}${i.precio_minimo ? ' (precio mínimo)' : ''}` : 'por confirmar';
     const totalDe = arr => arr.every(i => i.subtotal != null) ? Math.round(arr.reduce((a, i) => a + i.subtotal, 0) * 100) / 100 : null;
+    // Guía de las unidades vendidas: las más antiguas que quedan en la tienda (FIFO)
+    try {
+      const vids = [...new Set(items.map(i => Number(i.pvid)).filter(Boolean))];
+      const ls_ = [...new Set(items.map(i => i.location_id).filter(x => x != null))];
+      if (vids.length && ls_.length) {
+        const [[st], gm] = await Promise.all([
+          prodPool.query('SELECT product_variation_id AS pvid, location_id AS loc, quantity FROM location_stocks WHERE product_variation_id IN (?) AND location_id IN (?)', [vids, ls_]),
+          guiasDe(ls_, vids)]);
+        items.forEach(i => {
+          const disp = (st.find(x => Number(x.pvid) === Number(i.pvid) && Number(x.loc) === Number(i.location_id)) || {}).quantity;
+          const g = gm.get(Number(i.pvid) + '|' + i.location_id); if (!g || disp == null) return;
+          let falta = Math.max(0, Math.round(Number(i.cantidad) || 0));
+          const usadas = [];
+          for (const e of guiasFifo(g.entregas, disp).quedan) { if (!falta) break; const c = Math.min(falta, e.cant); falta -= c; usadas.push((e.guia || 'transf. #' + e.id) + (c > 1 ? ` (${c})` : '')); }
+          if (usadas.length) i.guias_txt = usadas.join(', ');
+        });
+      }
+    } catch (e) { console.error('[reporte] guías', e.message); }
     const grupos_ = [];
     items.forEach(i => {
       let g = grupos_.find(x => x.location_id === i.location_id);
@@ -517,7 +579,7 @@ module.exports = function registrarPortalCliente({
       <tr>
         <td style="padding:8px 12px;border:1px solid #e0e0e0;text-align:center;">${++n}</td>
         <td style="padding:8px 12px;border:1px solid #e0e0e0;font-family:monospace;">${esc(i.sku) || '—'}</td>
-        <td style="padding:8px 12px;border:1px solid #e0e0e0;">${esc(i.producto)}</td>
+        <td style="padding:8px 12px;border:1px solid #e0e0e0;">${esc(i.producto)}${i.guias_txt ? `<div style="color:#666;font-size:12px;">Guía: ${esc(i.guias_txt)}</div>` : ''}</td>
         <td style="padding:8px 12px;border:1px solid #e0e0e0;text-align:center;">${esc(i.cantidad)}</td>
         <td style="padding:8px 12px;border:1px solid #e0e0e0;text-align:right;">${esc(precioTxt(i))}</td>
         <td style="padding:8px 12px;border:1px solid #e0e0e0;text-align:right;">${i.subtotal != null ? esc(S(i.subtotal)) : '—'}</td>
@@ -559,7 +621,7 @@ module.exports = function registrarPortalCliente({
     n = 0;
     const lineasTexto = grupos_.map(g =>
       `${g.consignacion ? 'Consignación: ' + g.consignacion + '\n' : ''}${facturaTxt(g)}\n` +
-      g.items.map(i => `${++n}. [${i.sku || '—'}] ${i.producto} — Cantidad: ${i.cantidad} — Precio: ${precioTxt(i)}${i.subtotal != null ? ' — Subtotal: ' + S(i.subtotal) : ''}`).join('\n') +
+      g.items.map(i => `${++n}. [${i.sku || '—'}] ${i.producto} — Cantidad: ${i.cantidad} — Precio: ${precioTxt(i)}${i.subtotal != null ? ' — Subtotal: ' + S(i.subtotal) : ''}${i.guias_txt ? ' — Guía: ' + i.guias_txt : ''}`).join('\n') +
       (totalDe(g.items) != null ? `\nTotal a pagar: ${S(totalDe(g.items))}` : '')).join('\n\n');
     const texto =
       `Reporte de venta de consignación\n\n` +
@@ -599,7 +661,7 @@ module.exports = function registrarPortalCliente({
       facturacion: grupos_.map(g => ({ consignacion: g.consignacion, ruc: g.ruc, nombre: g.nombre, estado: g.estado, texto: facturaTxt(g),
         total: totalDe(g.items),
         items: g.items.map(i => ({ producto: i.producto, sku: i.sku, cantidad: i.cantidad, precio: i.precio != null ? i.precio : null,
-          precio_txt: precioTxt(i), subtotal: i.subtotal != null ? i.subtotal : null })) })) });
+          precio_txt: precioTxt(i), subtotal: i.subtotal != null ? i.subtotal : null, guias_txt: i.guias_txt || null })) })) });
    } catch (e) {
     console.error('[reporte] error', e);
     if (!res.headersSent) res.status(500).json({ error: 'No se pudo registrar el reporte: ' + e.message });
@@ -681,5 +743,5 @@ module.exports = function registrarPortalCliente({
     } catch (e) { console.error('[consignacion] precios', e); res.status(500).json({ error: 'No se pudo calcular: ' + e.message }); }
   });
 
-  return { prepararTablas, authCliente, correoEmpresa, destinatariosReporte, infoConsignaciones, usarPrecios, preciosConsig, _test: { destinatariosReporte } };
+  return { prepararTablas, authCliente, correoEmpresa, destinatariosReporte, infoConsignaciones, usarPrecios, preciosConsig, _test: { destinatariosReporte, guiasFifo } };
 };
